@@ -115,9 +115,15 @@ export class Event {
       customFields: [{
         name: { type: String, required: true },
         label: { type: String, required: true },
-        type: { type: String, enum: ['text', 'select'], default: 'text' },
+        type: {
+          type: String,
+          enum: ['text', 'textarea', 'select', 'radio', 'checkbox', 'number', 'email', 'tel', 'date'],
+          default: 'text',
+        },
         required: { type: Boolean, default: false },
-        options: { type: [String], default: [] }
+        options: { type: [String], default: [] },
+        placeholder: { type: String, default: '' },
+        helpText: { type: String, default: '' }
       }]
     },
     default: {
@@ -134,9 +140,11 @@ export class Event {
     customFields: Array<{
       name: string;
       label: string;
-      type: 'text' | 'select';
+      type: 'text' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'number' | 'email' | 'tel' | 'date';
       required: boolean;
       options: string[];
+      placeholder?: string;
+      helpText?: string;
     }>;
   };
 
