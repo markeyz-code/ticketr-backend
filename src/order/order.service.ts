@@ -1712,8 +1712,8 @@ export class OrderService {
 
     const event = order.eventId as any as EventDocument;
     const tenant = await this.tenantModel.findById(order.tenantId);
-    const domain = tenant?.slug ? `${tenant.slug}.ticketr.org` : 'ticketr.org';
-    const checkoutUrl = `https://${domain}/${event?.slug || ''}?tenant=${tenant?.slug || ''}`;
+    const frontend = (process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '');
+    const checkoutUrl = `${frontend}/event/${encodeURIComponent(event?.slug || '')}?tenant=${encodeURIComponent(tenant?.slug || '')}`;
 
     const delivery = await this.resendService.sendPaymentReminder({
       toEmail: order.customerEmail,
