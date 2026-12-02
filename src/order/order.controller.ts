@@ -116,6 +116,13 @@ export class OrderController {
     return this.orderService.lookupCustomerOrders(email);
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('resume-payment')
+  async resumePayment(@Body('token') token: string) {
+    if (!token) throw new BadRequestException('Payment token is required');
+    return this.orderService.resumePaymentByToken(token);
+  }
+
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post(':id/pay-balance')
   async payBalance(@Param('id') orderId: string, @Body('callbackUrl') callbackUrl: string) {

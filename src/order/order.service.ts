@@ -1177,6 +1177,83 @@ export class OrderService {
     return this.getOrderSummary(order._id.toString());
   }
 
+  async resumePaymentByToken(walletToken: string) {
+    if (!walletToken || walletToken.length < 32) {
+      throw new BadRequestException('Invalid payment link');
+    }
+
+    const order = await this.orderModel.findOne({ walletToken });
+    if (!order) throw new NotFoundException('This payment link is invalid or has expired');
+
+    const tenant = await this.tenantModel.findById(order.tenantId);
+    const event = await this.eventModel.findById(order.eventId);
+    if (!tenant || !event) throw new NotFoundException('The event is no longer available');
+
+    const frontend = (process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '');
+    const publicFrontend =
+      /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(frontend)
+        ? 'https://www.ticketr.org'
+        : frontend;
+
+    if (order.status !== OrderStatus.PENDING) {
+      throw new BadRequestException({
+        message:
+          order.status === OrderStatus.CANCELLED
+            ? 'This checkout has expired or was cancelled. Please book again.'
+            : 'This order is no longer awaiting payment.',
+        eventSlug: event.slug,
+        tenantSlug: tenant.slug,
+      });
+    }
+    if (event.status === EventStatus.CANCELLED || new Date(event.endDate) < new Date()) {
+      throw new BadRequestException('This event is no longer accepting payments');
+    }
+
+    const now = new Date();
+    const expired = !order.reservationExpiresAt || new Date(order.reservationExpiresAt) <= now;
+    if (order.reservationState === 'HELD' && !expired) {
+      // Still held; reuse the reservation.
+    } else if (order.reservationState === 'HELD') {
+      order.reservationExpiresAt = new Date(now.getTime() + RESERVATION_TTL_MINUTES * 60 * 1000);
+      await order.save();
+    } else {
+      const held: Array<{ tierId: string; units: number }> = [];
+      try {
+        for (const item of order.items) {
+          const units = item.reservedUnits || item.quantity;
+          await this.reserveUnits(item.tierId.toString(), units);
+          held.push({ tierId: item.tierId.toString(), units });
+        }
+      } catch (err) {
+        for (const item of held) await this.releaseUnits(item.tierId, item.units);
+        throw err;
+      }
+      order.reservationState = 'HELD';
+      order.reservationExpiresAt = new Date(now.getTime() + RESERVATION_TTL_MINUTES * 60 * 1000);
+      await order.save();
+    }
+
+    if (order.paymentMethod === 'MANUAL_TRANSFER') {
+      return {
+        paymentMethod: 'MANUAL_TRANSFER',
+        orderNumber: order.orderNumber,
+        totalAmount: order.totalAmount,
+        remittanceAccount: tenant.primaryRemittanceAccount || tenant.remittanceAccount,
+        eventSlug: event.slug,
+        tenantSlug: tenant.slug,
+        message: 'Transfer the exact amount, then upload your proof of payment.',
+      };
+    }
+
+    const result = await this.initializePaystackCheckout(
+      order,
+      tenant,
+      `${publicFrontend}/order/confirmation`,
+      order.isInstallmentPlan,
+    );
+    return { ...result, resumedSession: true, message: `Resumed order #${order.orderNumber}.` };
+  }
+
   async initializeBalancePayment(orderId: string, callbackUrl: string) {
     const order = await this.orderModel.findById(orderId);
     if (!order) throw new NotFoundException('Order not found');
@@ -1718,7 +1795,7 @@ export class OrderService {
       /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(configuredFrontend)
         ? 'https://www.ticketr.org'
         : configuredFrontend;
-    const checkoutUrl = `${frontend}/event/${encodeURIComponent(event?.slug || '')}?tenant=${encodeURIComponent(tenant?.slug || '')}`;
+    const checkoutUrl = `${frontend}/pay/${order.walletToken}`;
 
     const delivery = await this.resendService.sendPaymentReminder({
       toEmail: order.customerEmail,
