@@ -1715,7 +1715,7 @@ export class OrderService {
     const domain = tenant?.slug ? `${tenant.slug}.ticketr.org` : 'ticketr.org';
     const checkoutUrl = `https://${domain}/${event?.slug || ''}?tenant=${tenant?.slug || ''}`;
 
-    await this.resendService.sendPaymentReminder({
+    const delivery = await this.resendService.sendPaymentReminder({
       toEmail: order.customerEmail,
       customerName: order.customerName,
       eventName: event ? event.title : 'Your event',
@@ -1725,7 +1725,13 @@ export class OrderService {
       customMessage,
     });
 
-    return { success: true, message: 'Reminder sent' };
+    if (!delivery.success) {
+      throw new BadRequestException(
+        `The reminder could not be delivered: ${delivery.error || 'email provider error'}`,
+      );
+    }
+
+    return { success: true, message: 'Reminder sent', emailId: delivery.emailId };
   }
 
   // ---------------------------------------------------------------------------

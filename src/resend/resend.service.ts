@@ -292,29 +292,36 @@ export class ResendService {
     customSubject?: string;
     customMessage?: string;
   }) {
+    const subject =
+      payload.customSubject || `Complete your booking for ${payload.eventName}`;
+    let logRecord: any;
     try {
+      logRecord = await this.emailLogService.createLog({
+        recipientEmail: payload.toEmail,
+        subject,
+        status: EmailStatus.PENDING,
+        metadata: { type: 'reminder', orderNumber: payload.orderNumber, payload },
+      });
+
       const htmlContent = `
         <!DOCTYPE html>
         <html>
         <head>
           <style>
             body { font-family: 'Inter', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f3f4f6; color: #111827; margin: 0; padding: 40px 20px; }
-            .card { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 24px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01); border: 1px solid #e5e7eb; }
+            .card { max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 24px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05); border: 1px solid #e5e7eb; }
             .header { background: #ffffff; padding: 40px 30px 20px; text-align: center; border-bottom: 1px solid #f3f4f6; }
-            .header img { height: 48px; margin-bottom: 20px; }
             .header h1 { margin: 0; font-size: 24px; font-weight: 800; color: #111827; }
             .header p { margin: 8px 0 0; color: #6b7280; font-size: 15px; }
             .body { padding: 30px; text-align: center; }
             .greeting { font-size: 16px; margin-bottom: 24px; color: #374151; line-height: 1.5; }
             .cta-button { display: inline-block; background-color: #059669; color: #ffffff; text-decoration: none; padding: 14px 28px; border-radius: 12px; font-weight: 600; font-size: 16px; margin: 20px 0; }
             .footer { text-align: center; padding: 24px; font-size: 13px; color: #9ca3af; background: #f9fafb; }
-            .footer a { color: #0F4D3F; text-decoration: none; font-weight: 600; }
           </style>
         </head>
         <body>
           <div class="card">
             <div class="header">
-              <img src="https://res.cloudinary.com/v6cmhap8/image/upload/v1789751565/logo.png" alt="Ticketr Logo" />
               <h1>Action Required</h1>
               <p>Complete Your Booking</p>
             </div>
@@ -324,38 +331,43 @@ export class ResendService {
                   ? this.escapeHtml(payload.customMessage).replace(/\n/g, '<br/>')
                   : `Hi <strong>${this.escapeHtml(payload.customerName)}</strong>,<br/><br/>We noticed you started booking a ticket for <strong>${this.escapeHtml(payload.eventName)}</strong> but didn't finish. Secure your spot now before tickets run out!`}
               </div>
-              <a href="${payload.checkoutUrl}" class="cta-button">Complete Payment</a>
+              <a href="${this.escapeHtml(payload.checkoutUrl)}" class="cta-button">Complete Payment</a>
               <p style="margin-top: 20px; font-size: 14px; color: #6b7280;">Order No: ${this.escapeHtml(payload.orderNumber)}</p>
             </div>
-            <div class="footer">
-              Powered by <strong>Ticketr</strong> | <a href="https://www.ticketr.org">www.ticketr.org</a>
-            </div>
+            <div class="footer">Powered by <strong>Ticketr</strong> | <a href="https://www.ticketr.org">www.ticketr.org</a></div>
           </div>
         </body>
         </html>
       `;
 
       if (this.isMock()) {
+        await this.emailLogService.updateLogStatus(logRecord._id.toString(), EmailStatus.SENT);
         this.logger.log(`[MOCK EMAIL] Reminder queued for order ${payload.orderNumber}`);
         return { success: true, mock: true };
       }
 
-      const { error } = await this.resend.emails.send({
+      const { data, error } = await this.resend.emails.send({
         from: this.fromEmail,
         to: payload.toEmail,
-        subject: payload.customSubject || `Complete your booking for ${payload.eventName}`,
+        subject,
         html: htmlContent,
       });
-      
-      if (error) {
-        throw new Error(error.message);
-      }
 
+      if (error) throw new Error(error.message);
+
+      await this.emailLogService.updateLogStatus(logRecord._id.toString(), EmailStatus.SENT);
       this.logger.log(`Payment reminder dispatched to ${payload.toEmail}`);
-      return { success: true };
-    } catch (error) {
+      return { success: true, emailId: data?.id };
+    } catch (error: any) {
       this.logger.error(`Failed to send reminder to ${payload.toEmail}`, error);
-      return { success: false, error: error.message };
+      if (logRecord) {
+        await this.emailLogService.updateLogStatus(
+          logRecord._id.toString(),
+          EmailStatus.FAILED,
+          error?.message || 'Reminder delivery failed',
+        );
+      }
+      return { success: false, error: error?.message || 'Reminder delivery failed' };
     }
   }
 
