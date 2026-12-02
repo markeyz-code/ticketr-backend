@@ -279,9 +279,10 @@ export class EventService {
         maxPerPurchase,
         isActive: t.isActive !== false,
         isCoupleTicket: !!t.isCoupleTicket,
-        markupFee: Number(t.markupFee) || 0,
-        markupFeeType: t.markupFeeType || MarkupFeeType.FLAT,
-        markupStrategy: t.markupStrategy || MarkupStrategy.ADD_TO_FEE,
+        // Platform markup is managed by Ticketr admins, never by organizers.
+        markupFee: 0,
+        markupFeeType: MarkupFeeType.FLAT,
+        markupStrategy: MarkupStrategy.ADD_TO_FEE,
         salesStartAt: t.salesStartAt,
         salesEndAt: t.salesEndAt,
       };
@@ -791,9 +792,6 @@ export class EventService {
       updateData.maxPerPurchase = max;
     }
     if (body.isActive !== undefined) updateData.isActive = !!body.isActive;
-    if (body.markupFee !== undefined) updateData.markupFee = Number(body.markupFee) || 0;
-    if (body.markupFeeType) updateData.markupFeeType = body.markupFeeType;
-    if (body.markupStrategy) updateData.markupStrategy = body.markupStrategy;
     if (body.salesStartAt !== undefined) {
       updateData.salesStartAt = body.salesStartAt ? new Date(body.salesStartAt) : undefined;
     }
