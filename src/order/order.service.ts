@@ -1712,7 +1712,12 @@ export class OrderService {
 
     const event = order.eventId as any as EventDocument;
     const tenant = await this.tenantModel.findById(order.tenantId);
-    const frontend = (process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '');
+    const configuredFrontend = (process.env.FRONTEND_URL || '').replace(/\/+$/, '');
+    const frontend =
+      !configuredFrontend ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(configuredFrontend)
+        ? 'https://www.ticketr.org'
+        : configuredFrontend;
     const checkoutUrl = `${frontend}/event/${encodeURIComponent(event?.slug || '')}?tenant=${encodeURIComponent(tenant?.slug || '')}`;
 
     const delivery = await this.resendService.sendPaymentReminder({
