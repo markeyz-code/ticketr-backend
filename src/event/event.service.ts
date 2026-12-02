@@ -880,7 +880,7 @@ export class EventService {
     const [data, total] = await Promise.all([
       this.eventModel
         .find()
-        .populate('tenantId', 'name slug status')
+        .populate('tenantId', 'name slug status contactEmail')
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
