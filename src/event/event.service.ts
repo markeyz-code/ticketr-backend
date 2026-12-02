@@ -874,6 +874,54 @@ export class EventService {
     return { success: true };
   }
 
+  async getEventForSuperAdmin(eventId: string) {
+    const event = await this.eventModel
+      .findById(eventId)
+      .populate('tenantId', 'name slug contactEmail status')
+      .lean()
+      .exec();
+    if (!event) throw new NotFoundException('Event not found');
+    const tiers = await this.ticketTierModel.find({ eventId }).sort({ createdAt: 1 }).exec();
+    return { ...(event as any), tiers: tiers.map((tier) => this.tierView(tier)) };
+  }
+
+  async updateTierMarkupForSuperAdmin(
+    eventId: string,
+    tierId: string,
+    body: {
+      markupFee?: number;
+      markupFeeType?: MarkupFeeType;
+      markupStrategy?: MarkupStrategy;
+    },
+  ) {
+    const event = await this.eventModel.findById(eventId).exec();
+    if (!event) throw new NotFoundException('Event not found');
+    const tier = await this.ticketTierModel.findOne({ _id: tierId, eventId }).exec();
+    if (!tier) throw new NotFoundException('Ticket tier not found');
+
+    const fee = Number(body.markupFee ?? tier.markupFee ?? 0);
+    if (!Number.isFinite(fee) || fee < 0) {
+      throw new BadRequestException('Markup fee must be zero or a positive number');
+    }
+    const feeType = body.markupFeeType || tier.markupFeeType || MarkupFeeType.FLAT;
+    if (![MarkupFeeType.FLAT, MarkupFeeType.PERCENTAGE].includes(feeType)) {
+      throw new BadRequestException('Invalid markup fee type');
+    }
+    if (feeType === MarkupFeeType.PERCENTAGE && fee > 100) {
+      throw new BadRequestException('Percentage markup cannot exceed 100%');
+    }
+    const strategy = body.markupStrategy || tier.markupStrategy || MarkupStrategy.ADD_TO_FEE;
+    if (![MarkupStrategy.ADD_TO_FEE, MarkupStrategy.DEDUCT_FROM_FEE].includes(strategy)) {
+      throw new BadRequestException('Invalid markup strategy');
+    }
+
+    tier.markupFee = Math.round(fee * 100) / 100;
+    tier.markupFeeType = feeType;
+    tier.markupStrategy = strategy;
+    await tier.save();
+    return this.tierView(tier);
+  }
+
   async getAllEventsForSuperAdmin(page = 1, limit = 50) {
     page = Math.max(1, Number(page) || 1);
     limit = Math.min(200, Math.max(1, Number(limit) || 50));

@@ -16,7 +16,7 @@ export class AuditService {
     entity: string;
     entityId: string;
     userId: string;
-    tenantId: string;
+    tenantId?: string;
     details?: any;
     ipAddress?: string;
   }) {

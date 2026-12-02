@@ -109,6 +109,42 @@ export class EventController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @Get('superadmin/:id')
+  async getEventForSuperAdmin(@Param('id') eventId: string) {
+    return this.eventService.getEventForSuperAdmin(eventId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @Patch('superadmin/:id/tiers/:tierId')
+  async updateTierMarkupForSuperAdmin(
+    @Request() req,
+    @Param('id') eventId: string,
+    @Param('tierId') tierId: string,
+    @Body() body: any,
+  ) {
+    const result = await this.eventService.updateTierMarkupForSuperAdmin(
+      eventId,
+      tierId,
+      body,
+    );
+    await this.auditService.logAction({
+      action: 'TIER_MARKUP_UPDATED',
+      entity: 'TicketTier',
+      entityId: tierId,
+      userId: req.user.userId,
+      details: {
+        eventId,
+        markupFee: body.markupFee,
+        markupFeeType: body.markupFeeType,
+        markupStrategy: body.markupStrategy,
+      },
+    });
+    return result;
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORGANIZER)
   @Get('admin/my-events')
   async getMyEvents(
