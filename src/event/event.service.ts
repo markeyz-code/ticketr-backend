@@ -741,8 +741,19 @@ export class EventService {
         ? body.tags.map((t: string) => String(t).trim()).filter(Boolean)
         : String(body.tags).split(',').map((t) => t.trim()).filter(Boolean);
     }
-    if (body.carouselImages !== undefined) updateData.carouselImages = body.carouselImages;
-    if (body.galleryImages !== undefined) updateData.galleryImages = body.galleryImages;
+    if (body.carouselImages !== undefined) {
+      updateData.carouselImages = Array.isArray(body.carouselImages)
+        ? body.carouselImages.filter((url: any) => typeof url === 'string' && url.trim())
+        : [];
+    }
+    if (body.galleryImages !== undefined) {
+      updateData.galleryImages = Array.isArray(body.galleryImages)
+        ? body.galleryImages.filter((url: any) => typeof url === 'string' && url.trim())
+        : [];
+    }
+    if (body.bannerUrl !== undefined) {
+      updateData.bannerUrl = body.bannerUrl ? String(body.bannerUrl) : null;
+    }
     if (body.formSettings !== undefined) updateData.formSettings = body.formSettings;
     if (body.qrCodeDelivery !== undefined) updateData.qrCodeDelivery = body.qrCodeDelivery;
     if (body.resaleEnabled !== undefined) updateData.resaleEnabled = !!body.resaleEnabled;
