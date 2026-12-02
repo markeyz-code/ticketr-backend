@@ -38,7 +38,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       email: user.email,
       name: user.name,
       role: user.role,
-      tenantId: payload.tenantId || (user.tenantId ? user.tenantId.toString() : undefined),
+      // Always use the user's current tenant. A JWT issued before an account was
+      // moved between tenants must not keep access to the previous tenant.
+      tenantId: user.tenantId ? user.tenantId.toString() : undefined,
     };
   }
 }
