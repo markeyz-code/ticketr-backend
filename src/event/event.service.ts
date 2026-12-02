@@ -77,6 +77,9 @@ export class EventService {
       slug: e.slug,
       description: e.description,
       bannerUrl: e.bannerUrl,
+      coverHeight: e.coverHeight ?? 520,
+      coverFit: e.coverFit || 'cover',
+      coverPosition: e.coverPosition || 'center',
       carouselImages: e.carouselImages || [],
       galleryImages: e.galleryImages || [],
       location: e.location,
@@ -164,6 +167,9 @@ export class EventService {
       resalePriceCapPercent?: number;
       transferPolicy?: string;
       refundPolicy?: string;
+      coverHeight?: number;
+      coverFit?: 'cover' | 'contain';
+      coverPosition?: string;
     },
     files?: Express.Multer.File[],
   ) {
@@ -227,6 +233,9 @@ export class EventService {
       capacity: totalCapacity,
       bannerUrl,
       carouselImages,
+      coverHeight: this.coverHeight(dto.coverHeight),
+      coverFit: dto.coverFit === 'contain' ? 'contain' : 'cover',
+      coverPosition: this.coverPosition(dto.coverPosition),
       formSettings: dto.formSettings || undefined,
       qrCodeDelivery: (dto.qrCodeDelivery as QrCodeDeliveryStrategy) || 'STAMP_ON_TICKET',
       resaleEnabled: dto.resaleEnabled !== false,
@@ -244,6 +253,27 @@ export class EventService {
     );
 
     return this.getEventWithTiers(event._id.toString(), tenantId);
+  }
+
+  private coverHeight(value: any): number {
+    const height = Number(value);
+    if (!Number.isFinite(height)) return 520;
+    return Math.min(1200, Math.max(200, Math.round(height)));
+  }
+
+  private coverPosition(value: any): string {
+    const allowed = [
+      'center',
+      'top',
+      'bottom',
+      'left',
+      'right',
+      'top left',
+      'top right',
+      'bottom left',
+      'bottom right',
+    ];
+    return allowed.includes(String(value)) ? String(value) : 'center';
   }
 
   private validateTiers(tiers: any[]) {
@@ -726,6 +756,22 @@ export class EventService {
     if (body.transferPolicy !== undefined) updateData.transferPolicy = body.transferPolicy;
     if (body.refundPolicy !== undefined) updateData.refundPolicy = body.refundPolicy;
     if (body.venueMapUrl !== undefined) updateData.venueMapUrl = body.venueMapUrl;
+    if (body.coverHeight !== undefined) {
+      const height = Number(body.coverHeight);
+      if (!Number.isFinite(height) || height < 200 || height > 1200) {
+        throw new BadRequestException('Cover height must be between 200 and 1200 pixels');
+      }
+      updateData.coverHeight = Math.round(height);
+    }
+    if (body.coverFit !== undefined) {
+      if (!['cover', 'contain'].includes(body.coverFit)) {
+        throw new BadRequestException('Cover fit must be cover or contain');
+      }
+      updateData.coverFit = body.coverFit;
+    }
+    if (body.coverPosition !== undefined) {
+      updateData.coverPosition = this.coverPosition(body.coverPosition);
+    }
 
     if (updateData.startDate || updateData.endDate) {
       const start = updateData.startDate || event.startDate;

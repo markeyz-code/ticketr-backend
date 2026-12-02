@@ -49,6 +49,20 @@ export class Event {
   @Prop()
   bannerUrl?: string;
 
+  /** Organizer-controlled cover display: pixel height and crop/focal behaviour. */
+  @Prop({ default: 520, min: 200, max: 1200 })
+  coverHeight: number;
+
+  @Prop({ type: String, enum: ['cover', 'contain'], default: 'cover' })
+  coverFit: 'cover' | 'contain';
+
+  @Prop({
+    type: String,
+    enum: ['center', 'top', 'bottom', 'left', 'right', 'top left', 'top right', 'bottom left', 'bottom right'],
+    default: 'center',
+  })
+  coverPosition: string;
+
   @Prop({ type: [String], default: [] })
   carouselImages: string[];
 
