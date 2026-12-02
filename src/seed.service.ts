@@ -20,7 +20,15 @@ export class SeedService implements OnModuleInit {
 
   async onModuleInit() {
     await this.seedSuperAdmin();
-    await this.seedULSESAClient();
+
+    // Demo tenants/events must never be recreated in production. They were
+    // originally seeded on every boot, which made deleted organizers return.
+    if (
+      process.env.NODE_ENV !== 'production' ||
+      process.env.SEED_DEMO_DATA === 'true'
+    ) {
+      await this.seedULSESAClient();
+    }
   }
 
   async seedSuperAdmin() {
