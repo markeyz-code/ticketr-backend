@@ -168,6 +168,16 @@ export class Event {
   @Prop({ default: true })
   resaleEnabled: boolean;
 
+  /** Time-based re-entry: allow a checked-in ticket back after a cooldown. */
+  @Prop({ default: false })
+  reentryEnabled: boolean;
+
+  @Prop({ default: 10, min: 1, max: 180 })
+  reentryCooldownMinutes: number;
+
+  @Prop({ default: 1, min: 1, max: 10 })
+  reentryMax: number;
+
   /** Maximum resale price as a percentage of face value. 100 = never above face value. */
   @Prop({ default: 100, min: 0, max: 100 })
   resalePriceCapPercent: number;

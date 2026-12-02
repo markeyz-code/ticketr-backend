@@ -142,7 +142,8 @@ export class TicketService {
     }
 
     if (ticket.status === TicketStatus.CHECKED_IN) {
-      return this.alreadyCheckedInResponse(ticket);
+      if (!commit) return this.reentryPreview(ticket, ticketEvent);
+      return this.handleReentry(ticket, ticketEvent, ctx.userId);
     }
 
     if (!commit) {
@@ -168,6 +169,7 @@ export class TicketService {
             status: TicketStatus.CHECKED_IN,
             checkedInAt: now,
             checkedInBy: ctx.userId,
+            lastEntryAt: now,
           },
           $inc: { scanCount: 1 },
         },
@@ -195,18 +197,146 @@ export class TicketService {
     };
   }
 
-  private alreadyCheckedInResponse(ticket: TicketDocument) {
+  private alreadyCheckedInResponse(ticket: TicketDocument, message?: string) {
     return {
       valid: false,
       alreadyCheckedIn: true,
       checkedInAt: ticket.checkedInAt,
+      lastEntryAt: ticket.lastEntryAt || ticket.checkedInAt,
+      reentryCount: ticket.reentryCount || 0,
       ticketNumber: ticket.ticketNumber,
       attendeeName: ticket.attendeeName,
-      message: `Already scanned${
-        ticket.checkedInAt
-          ? ` at ${new Date(ticket.checkedInAt).toLocaleTimeString()}`
-          : ''
-      }. Do not admit again.`,
+      message:
+        message ||
+        `Already scanned${
+          ticket.checkedInAt
+            ? ` at ${new Date(ticket.checkedInAt).toLocaleTimeString()}`
+            : ''
+        }. Do not admit again.`,
+    };
+  }
+
+  private reentryConfig(event: any) {
+    const enabled = !!event?.reentryEnabled;
+    const max = Math.min(10, Math.max(1, Math.floor(Number(event?.reentryMax) || 1)));
+    const cooldown = Math.min(
+      180,
+      Math.max(1, Math.floor(Number(event?.reentryCooldownMinutes) || 10)),
+    );
+    return { enabled, max, cooldown };
+  }
+
+  private reentryPreview(ticket: TicketDocument, event: any) {
+    const { enabled, max, cooldown } = this.reentryConfig(event);
+    const count = ticket.reentryCount || 0;
+    const lastEntry = ticket.lastEntryAt || ticket.checkedInAt;
+    if (!enabled) return this.alreadyCheckedInResponse(ticket);
+    if (count >= max) {
+      return this.alreadyCheckedInResponse(
+        ticket,
+        `Re-entry limit reached (${count}/${max}). Do not admit again.`,
+      );
+    }
+    const nextAt = lastEntry
+      ? new Date(new Date(lastEntry).getTime() + cooldown * 60_000)
+      : new Date();
+    const allowed = Date.now() >= nextAt.getTime();
+    return {
+      valid: false,
+      alreadyCheckedIn: true,
+      reentry: allowed,
+      reentryTooSoon: !allowed,
+      reentryCount: count,
+      reentryAvailableAt: nextAt,
+      checkedInAt: ticket.checkedInAt,
+      lastEntryAt: lastEntry,
+      ticketNumber: ticket.ticketNumber,
+      attendeeName: ticket.attendeeName,
+      message: allowed
+        ? `Re-entry is available (${count}/${max} used).`
+        : `Re-entry is available after ${nextAt.toLocaleTimeString()}.`,
+    };
+  }
+
+  private async handleReentry(ticket: TicketDocument, event: any, userId: string) {
+    const { enabled, max, cooldown } = this.reentryConfig(event);
+    if (!enabled) return this.alreadyCheckedInResponse(ticket);
+
+    const count = ticket.reentryCount || 0;
+    const lastEntry = ticket.lastEntryAt || ticket.checkedInAt;
+    if (count >= max) {
+      return this.alreadyCheckedInResponse(
+        ticket,
+        `Re-entry limit reached (${count}/${max}). Do not admit again.`,
+      );
+    }
+
+    const now = new Date();
+    const nextAt = lastEntry
+      ? new Date(new Date(lastEntry).getTime() + cooldown * 60_000)
+      : now;
+    if (now < nextAt) {
+      return {
+        ...this.alreadyCheckedInResponse(ticket),
+        reentryTooSoon: true,
+        reentryAvailableAt: nextAt,
+        message: `Already entered at ${lastEntry ? new Date(lastEntry).toLocaleTimeString() : 'earlier'}. Re-entry opens at ${nextAt.toLocaleTimeString()}.`,
+      };
+    }
+
+    const cutoff = new Date(now.getTime() - cooldown * 60_000);
+    const updated = await this.ticketModel
+      .findOneAndUpdate(
+        {
+          _id: ticket._id,
+          status: TicketStatus.CHECKED_IN,
+          $and: [
+            {
+              $or: [
+                { reentryCount: { $lt: max } },
+                { reentryCount: { $exists: false } },
+              ],
+            },
+            {
+              $or: [
+                { lastEntryAt: { $lte: cutoff } },
+                { lastEntryAt: { $exists: false }, checkedInAt: { $lte: cutoff } },
+              ],
+            },
+          ],
+        },
+        {
+          $inc: { reentryCount: 1, scanCount: 1 },
+          $set: { lastEntryAt: now },
+        },
+        { new: true },
+      )
+      .exec();
+
+    if (!updated) {
+      const current = await this.ticketModel.findById(ticket._id);
+      if (current) {
+        return this.alreadyCheckedInResponse(
+          current,
+          'Re-entry could not be confirmed. Please scan again or ask a supervisor.',
+        );
+      }
+      throw new ConflictException('Could not record re-entry. Please retry.');
+    }
+
+    await this.cacheTicket(updated);
+    return {
+      valid: true,
+      alreadyCheckedIn: false,
+      reentry: true,
+      reentryCount: updated.reentryCount,
+      ticketNumber: updated.ticketNumber,
+      attendeeName: updated.attendeeName,
+      tierName: (updated.tierId as any)?.name || 'Standard',
+      eventName: (updated.eventId as any)?.title || 'Event',
+      checkedInAt: updated.checkedInAt,
+      lastEntryAt: updated.lastEntryAt,
+      message: `Re-entry accepted (${updated.reentryCount}/${max}). Welcome back.`,
     };
   }
 

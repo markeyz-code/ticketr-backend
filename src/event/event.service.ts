@@ -97,6 +97,9 @@ export class EventService {
       },
       resaleEnabled: e.resaleEnabled,
       resalePriceCapPercent: e.resalePriceCapPercent,
+      reentryEnabled: !!e.reentryEnabled,
+      reentryCooldownMinutes: e.reentryCooldownMinutes ?? 10,
+      reentryMax: e.reentryMax ?? 1,
       transferPolicy: e.transferPolicy,
       refundPolicy: e.refundPolicy,
       venueMapUrl: e.venueMapUrl,
@@ -170,6 +173,9 @@ export class EventService {
       coverHeight?: number;
       coverFit?: 'cover' | 'contain';
       coverPosition?: string;
+      reentryEnabled?: boolean;
+      reentryCooldownMinutes?: number;
+      reentryMax?: number;
     },
     files?: Express.Multer.File[],
   ) {
@@ -239,6 +245,9 @@ export class EventService {
       formSettings: dto.formSettings || undefined,
       qrCodeDelivery: (dto.qrCodeDelivery as QrCodeDeliveryStrategy) || 'STAMP_ON_TICKET',
       resaleEnabled: dto.resaleEnabled !== false,
+      reentryEnabled: dto.reentryEnabled === true,
+      reentryCooldownMinutes: Math.min(180, Math.max(1, Math.floor(Number(dto.reentryCooldownMinutes) || 10))),
+      reentryMax: Math.min(10, Math.max(1, Math.floor(Number(dto.reentryMax) || 1))),
       resalePriceCapPercent:
         dto.resalePriceCapPercent !== undefined
           ? Math.min(100, Math.max(0, Number(dto.resalePriceCapPercent)))
@@ -766,6 +775,21 @@ export class EventService {
     }
     if (body.transferPolicy !== undefined) updateData.transferPolicy = body.transferPolicy;
     if (body.refundPolicy !== undefined) updateData.refundPolicy = body.refundPolicy;
+    if (body.reentryEnabled !== undefined) updateData.reentryEnabled = !!body.reentryEnabled;
+    if (body.reentryCooldownMinutes !== undefined) {
+      const cooldown = Math.floor(Number(body.reentryCooldownMinutes));
+      if (!Number.isFinite(cooldown) || cooldown < 1 || cooldown > 180) {
+        throw new BadRequestException('Re-entry cooldown must be between 1 and 180 minutes');
+      }
+      updateData.reentryCooldownMinutes = cooldown;
+    }
+    if (body.reentryMax !== undefined) {
+      const max = Math.floor(Number(body.reentryMax));
+      if (!Number.isFinite(max) || max < 1 || max > 10) {
+        throw new BadRequestException('Re-entry limit must be between 1 and 10');
+      }
+      updateData.reentryMax = max;
+    }
     if (body.venueMapUrl !== undefined) updateData.venueMapUrl = body.venueMapUrl;
     if (body.coverHeight !== undefined) {
       const height = Number(body.coverHeight);

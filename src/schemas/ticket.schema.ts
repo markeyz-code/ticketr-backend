@@ -71,6 +71,13 @@ export class Ticket {
   @Prop({ default: 0, min: 0 })
   scanCount: number;
 
+  @Prop({ default: 0, min: 0 })
+  reentryCount: number;
+
+  /** Last successful entry (first scan or an approved re-entry). */
+  @Prop()
+  lastEntryAt?: Date;
+
   @Prop({ default: false })
   isComplimentary: boolean;
 
