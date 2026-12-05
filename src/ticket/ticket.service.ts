@@ -22,12 +22,14 @@ import { TicketGeneratorService } from '../ticket-generator/ticket-generator.ser
 import { ResendService } from '../resend/resend.service';
 import { Tenant, TenantDocument } from '../schemas/tenant.schema';
 import { PaystackService } from '../paystack/paystack.service';
+import { verifyDynamicQrToken } from './dynamic-qr.util';
 
 interface ScannerContext {
   userId: string;
   role?: string;
   tenantId?: string;
   eventId?: string;
+  identityConfirmed?: boolean;
 }
 
 interface AccessContext {
@@ -76,21 +78,36 @@ export class TicketService {
       if (!event) throw new ForbiddenException('That event does not belong to your organization');
     }
 
+    const dynamicTicketId = token.startsWith('tq1.') ? verifyDynamicQrToken(token) : null;
+    if (token.startsWith('tq1.') && !dynamicTicketId) {
+      return {
+        valid: false,
+        alreadyCheckedIn: false,
+        message: 'This live QR code has expired. Ask the attendee to refresh their wallet.',
+      };
+    }
+
     const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const scope: any = { tenantId: ctx.tenantId };
     if (event) scope.eventId = event._id;
 
-    const ticket = await this.ticketModel
-      .findOne({
-        ...scope,
-        $or: [
-          { qrCodeHash: token },
-          { ticketNumber: new RegExp(`^${escaped}$`, 'i') },
-        ],
-      })
-      .populate('eventId')
-      .populate('tierId')
-      .exec();
+    const ticket = dynamicTicketId
+      ? await this.ticketModel
+          .findOne({ ...scope, _id: dynamicTicketId })
+          .populate('eventId')
+          .populate('tierId')
+          .exec()
+      : await this.ticketModel
+          .findOne({
+            ...scope,
+            $or: [
+              { qrCodeHash: token },
+              { ticketNumber: new RegExp(`^${escaped}$`, 'i') },
+            ],
+          })
+          .populate('eventId')
+          .populate('tierId')
+          .exec();
 
     if (!ticket) {
       throw new NotFoundException(
@@ -137,8 +154,31 @@ export class TicketService {
       }
     }
 
+    if (!dynamicTicketId) {
+      return {
+        valid: false,
+        alreadyCheckedIn: false,
+        message:
+          'Static QR codes are disabled. Open the ticket wallet and present the live rotating code.',
+      };
+    }
+
     if (ticket.status === TicketStatus.CANCELLED) {
       throw new BadRequestException('This ticket has been cancelled');
+    }
+
+    if (commit && (ticketEvent as any)?.requireIdAtGate && !ctx.identityConfirmed) {
+      return {
+        valid: false,
+        alreadyCheckedIn: false,
+        identityRequired: true,
+        identityLabel: (ticketEvent as any).identityLabel || 'Government-issued photo ID',
+        ticketNumber: ticket.ticketNumber,
+        attendeeName: ticket.attendeeName,
+        tierName: (ticket.tierId as any)?.name || 'Standard',
+        eventName: (ticket.eventId as any)?.title || (ticketEvent as any)?.title || 'Event',
+        message: `Verify the attendee's ${(ticketEvent as any).identityLabel || 'photo ID'} before admitting.`,
+      };
     }
 
     if (ticket.status === TicketStatus.CHECKED_IN) {

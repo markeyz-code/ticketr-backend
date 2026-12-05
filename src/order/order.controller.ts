@@ -93,6 +93,13 @@ export class OrderController {
     return this.orderService.verifyAndFulfillOrder(reference);
   }
 
+  /** Short-lived gate QR tokens, only available with the private wallet token. */
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Get('wallet/:token/qr')
+  async getWalletQr(@Param('token') token: string) {
+    return this.orderService.getWalletQrTokens(token);
+  }
+
   /** Private wallet: the token is only ever delivered to the buyer's email. */
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('wallet/:token')

@@ -35,6 +35,7 @@ export class TicketController {
     @Body('qrCodeHash') qrCodeHash: string,
     @Body('eventId') eventId?: string,
     @Body('commit') commit?: boolean,
+    @Body('identityConfirmed') identityConfirmed?: boolean,
   ) {
     return this.ticketService.verifyScan(
       qrCodeHash,
@@ -43,6 +44,7 @@ export class TicketController {
         role: req.user.role,
         tenantId: req.user.tenantId,
         eventId,
+        identityConfirmed,
       },
       commit !== undefined ? commit : true,
     );

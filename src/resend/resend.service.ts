@@ -69,11 +69,6 @@ export class ResendService {
         });
       }
 
-      const qrDataUri = await this.generateQRCodeDataUri(payload.qrCodeHash);
-
-      // If we have the composited ticket image, use it as an inline CID image
-      const ticketImageCid = payload.ticketImageBuffer ? 'ticket-image' : null;
-
       const htmlContent = `
         <!DOCTYPE html>
         <html>
@@ -109,12 +104,10 @@ export class ResendService {
             <div class="body">
               <div class="greeting">Hi <strong>${this.escapeHtml(payload.customerName)}</strong>, your ticket for <strong>${this.escapeHtml(payload.eventName)}</strong> is confirmed and ready!</div>
               
-              ${payload.qrCodeDelivery !== 'NONE' ? `
               <div class="qr-container">
-                <img src="${qrDataUri}" width="220" height="220" alt="Ticket QR Code" />
-                <p>Present this QR Code at gate entry</p>
+                <p><strong>Your live entry code is in your private wallet.</strong></p>
+                <p style="margin-top:6px">It rotates every 60 seconds. Screenshots, forwarded emails and static PDFs will not work at the gate.</p>
               </div>
-              ` : ''}
 
               <table class="info-table">
                 <tr><td class="label">Event</td><td class="value">${this.escapeHtml(payload.eventName)}</td></tr>
@@ -147,30 +140,13 @@ export class ResendService {
         return { success: true, mock: true };
       }
 
-      // Build attachments array
-      const attachments: any[] = [];
-
-      if (payload.ticketPdfBuffer) {
-        attachments.push({
-          filename: `Ticket-${payload.ticketNumber.replace(/[\\/]/g, '-')}.pdf`,
-          content: payload.ticketPdfBuffer.toString('base64'),
-        });
-      }
-
-      if (payload.ticketImageBuffer) {
-        attachments.push({
-          filename: `ticket-image.png`,
-          content: payload.ticketImageBuffer.toString('base64'),
-          content_id: ticketImageCid,
-        });
-      }
-
+      // No static QR attachment: the only valid gate code is the rotating
+      // wallet code. Attachments are intentionally omitted.
       const { error } = await this.resend.emails.send({
         from: this.fromEmail,
         to: payload.toEmail,
         subject,
         html: htmlContent,
-        attachments: attachments.length > 0 ? attachments : undefined,
       });
       
       if (error) {

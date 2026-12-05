@@ -18,6 +18,7 @@ import {
 } from '../schemas/event.schema';
 import { Tenant, TenantDocument, TenantStatus } from '../schemas/tenant.schema';
 import { Ticket, TicketDocument, TicketStatus } from '../schemas/ticket.schema';
+import { createDynamicQrToken } from '../ticket/dynamic-qr.util';
 import { Payout, PayoutDocument, PayoutStatus } from '../schemas/payout.schema';
 import { PaystackService } from '../paystack/paystack.service';
 import { ResendService } from '../resend/resend.service';
@@ -1434,6 +1435,36 @@ export class OrderService {
   // ---------------------------------------------------------------------------
   // Wallet (secure buyer access)
   // ---------------------------------------------------------------------------
+
+  async getWalletQrTokens(walletToken: string) {
+    if (!walletToken || walletToken.length < 32) {
+      throw new BadRequestException('Invalid wallet link');
+    }
+    const orders = await this.orderModel.find({ walletToken }).select('_id').lean().exec();
+    if (!orders.length) throw new NotFoundException('This wallet link is invalid or has expired');
+    const tickets = await this.ticketModel
+      .find({
+        orderId: { $in: orders.map((order) => order._id.toString()) },
+        status: { $in: [TicketStatus.ISSUED, TicketStatus.CHECKED_IN] },
+      })
+      .select('_id ticketNumber status')
+      .lean()
+      .exec();
+    return {
+      tickets: tickets.map((ticket) => {
+        const qr = createDynamicQrToken(ticket._id.toString());
+        return {
+          id: ticket._id.toString(),
+          ticketNumber: ticket.ticketNumber,
+          status: ticket.status,
+          token: qr.token,
+          expiresAt: qr.expiresAt,
+          refreshAt: qr.refreshAt,
+        };
+      }),
+      serverTime: new Date(),
+    };
+  }
 
   async getWallet(token: string) {
     if (!token || token.length < 32) throw new BadRequestException('Invalid wallet link');

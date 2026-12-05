@@ -100,6 +100,8 @@ export class EventService {
       reentryEnabled: !!e.reentryEnabled,
       reentryCooldownMinutes: e.reentryCooldownMinutes ?? 10,
       reentryMax: e.reentryMax ?? 1,
+      requireIdAtGate: !!e.requireIdAtGate,
+      identityLabel: e.identityLabel || 'Government-issued photo ID',
       transferPolicy: e.transferPolicy,
       refundPolicy: e.refundPolicy,
       venueMapUrl: e.venueMapUrl,
@@ -789,6 +791,11 @@ export class EventService {
         throw new BadRequestException('Re-entry limit must be between 1 and 10');
       }
       updateData.reentryMax = max;
+    }
+    if (body.requireIdAtGate !== undefined) updateData.requireIdAtGate = !!body.requireIdAtGate;
+    if (body.identityLabel !== undefined) {
+      updateData.identityLabel =
+        String(body.identityLabel).trim().slice(0, 80) || 'Government-issued photo ID';
     }
     if (body.venueMapUrl !== undefined) updateData.venueMapUrl = body.venueMapUrl;
     if (body.coverHeight !== undefined) {

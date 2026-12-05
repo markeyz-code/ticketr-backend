@@ -172,6 +172,13 @@ export class Event {
   @Prop({ default: false })
   reentryEnabled: boolean;
 
+  /** Require gate staff to verify a physical ID before admitting. */
+  @Prop({ default: false })
+  requireIdAtGate: boolean;
+
+  @Prop({ default: 'Government-issued photo ID' })
+  identityLabel: string;
+
   @Prop({ default: 10, min: 1, max: 180 })
   reentryCooldownMinutes: number;
 
