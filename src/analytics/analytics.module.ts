@@ -8,6 +8,7 @@ import { Ticket, TicketSchema } from '../schemas/ticket.schema';
 import { Event, EventSchema } from '../schemas/event.schema';
 import { Tenant, TenantSchema } from '../schemas/tenant.schema';
 import { TicketTier, TicketTierSchema } from '../schemas/ticket-tier.schema';
+import { EventVisit, EventVisitSchema } from '../schemas/event-visit.schema';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { TicketTier, TicketTierSchema } from '../schemas/ticket-tier.schema';
       { name: Event.name, schema: EventSchema },
       { name: Tenant.name, schema: TenantSchema },
       { name: TicketTier.name, schema: TicketTierSchema },
+      { name: EventVisit.name, schema: EventVisitSchema },
     ]),
     AuditModule,
   ],

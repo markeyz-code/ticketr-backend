@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, UseGuards, Request, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Body, UseGuards, Request, BadRequestException, Param } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AnalyticsService } from './analytics.service';
 import { AuditService } from '../audit/audit.service';
@@ -14,38 +14,43 @@ export class AnalyticsController {
     private auditService: AuditService
   ) {}
 
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Post('track-visit')
-  async trackVisit(@Body() body: { tenantId?: string; page?: string; details?: any }, @Request() req) {
-    if (!body?.tenantId) return { success: true };
-
-    // Only resolve to a real, existing tenant. Never trust an arbitrary id.
-    let tenantId: string | null = null;
-    if (/^[0-9a-fA-F]{24}$/.test(body.tenantId)) {
-      tenantId = body.tenantId;
-    } else {
-      tenantId = await this.analyticsService.resolveTenantIdFromSubdomain(body.tenantId);
-    }
-    if (!tenantId) return { success: true };
-
+  async trackVisit(
+    @Body() body: {
+      tenantId?: string;
+      eventId?: string;
+      eventSlug?: string;
+      page?: string;
+      visitorId?: string;
+    },
+    @Request() req,
+  ) {
     try {
-      await this.auditService.logAction({
-        action: 'PUBLIC_PAGE_VISIT',
-        entity: 'Storefront',
-        entityId: 'N/A',
-        userId: undefined as any,
-        tenantId,
-        details: {
-          page: String(body.page || '/').slice(0, 200),
-          referrer: String(req.headers['referer'] || '').slice(0, 300),
-          userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
-        },
-        ipAddress: req.ip,
+      await this.analyticsService.recordEventVisit({
+        tenantId: body?.tenantId,
+        eventId: body?.eventId,
+        eventSlug: body?.eventSlug,
+        page: body?.page,
+        visitorId: body?.visitorId,
+        referrer: req.headers['referer'] as string,
+        userAgent: req.headers['user-agent'] as string,
+        ip: req.ip,
       });
     } catch {
       // Analytics must never break the storefront.
     }
     return { success: true };
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ORGANIZER)
+  @Get('tenant/event/:eventId')
+  async getEventPerformance(@Request() req, @Param('eventId') eventId: string) {
+    if (!req.user.tenantId) {
+      throw new BadRequestException('User is not associated with a tenant');
+    }
+    return this.analyticsService.getEventPerformance(req.user.tenantId, eventId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Order, OrderDocument, OrderStatus } from '../schemas/order.schema';
@@ -6,6 +6,8 @@ import { Ticket, TicketDocument, TicketStatus } from '../schemas/ticket.schema';
 import { Event, EventDocument, EventStatus } from '../schemas/event.schema';
 import { Tenant, TenantDocument, TenantStatus } from '../schemas/tenant.schema';
 import { TicketTier, TicketTierDocument } from '../schemas/ticket-tier.schema';
+import { EventVisit, EventVisitDocument } from '../schemas/event-visit.schema';
+import { createHash } from 'crypto';
 
 @Injectable()
 export class AnalyticsService {
@@ -15,7 +17,119 @@ export class AnalyticsService {
     @InjectModel(Event.name) private eventModel: Model<EventDocument>,
     @InjectModel(Tenant.name) private tenantModel: Model<TenantDocument>,
     @InjectModel(TicketTier.name) private ticketTierModel: Model<TicketTierDocument>,
+    @InjectModel(EventVisit.name) private eventVisitModel: Model<EventVisitDocument>,
   ) {}
+
+  async recordEventVisit(input: {
+    tenantId?: string;
+    eventId?: string;
+    eventSlug?: string;
+    page?: string;
+    visitorId?: string;
+    referrer?: string;
+    userAgent?: string;
+    ip?: string;
+  }) {
+    if (!input.eventId && !input.eventSlug) return { success: true };
+
+    const event = input.eventId && Types.ObjectId.isValid(input.eventId)
+      ? await this.eventModel.findById(input.eventId).select('_id tenantId slug').lean().exec()
+      : await this.eventModel
+          .findOne({ slug: String(input.eventSlug || '').toLowerCase() })
+          .sort({ createdAt: -1 })
+          .select('_id tenantId slug')
+          .lean()
+          .exec();
+    if (!event) return { success: true };
+
+    if (input.tenantId && Types.ObjectId.isValid(input.tenantId)) {
+      if (event.tenantId.toString() !== input.tenantId) return { success: true };
+    }
+
+    const userAgent = String(input.userAgent || '').slice(0, 300);
+    if (/bot|crawler|spider|facebookexternalhit|slack|discord|telegram|whatsapp|preview/i.test(userAgent)) {
+      return { success: true };
+    }
+
+    const ipHash = input.ip
+      ? createHash('sha256').update(`${input.ip}:ticketr-visits`).digest('hex').slice(0, 32)
+      : '';
+    const visitorKey = String(input.visitorId || ipHash || 'anonymous').slice(0, 80);
+
+    await this.eventVisitModel.create({
+      tenantId: event.tenantId.toString(),
+      eventId: event._id.toString(),
+      visitorKey,
+      page: String(input.page || '/').slice(0, 200),
+      referrer: String(input.referrer || '').slice(0, 300),
+      userAgent,
+      ipHash,
+    });
+
+    return { success: true };
+  }
+
+  async getEventPerformance(tenantId: string, eventId: string) {
+    const tid = new Types.ObjectId(tenantId);
+    const eid = new Types.ObjectId(eventId);
+    const event = await this.eventModel
+      .findOne({ _id: eid, tenantId: tid })
+      .select('title slug status startDate')
+      .lean()
+      .exec();
+    if (!event) throw new NotFoundException('Event not found');
+
+    const now = new Date();
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    const [visitAgg, visits7d, visits30d, orderAgg, lastVisit] = await Promise.all([
+      this.eventVisitModel.aggregate([
+        { $match: { tenantId: tid, eventId: eid } },
+        {
+          $group: {
+            _id: null,
+            views: { $sum: 1 },
+            visitors: { $addToSet: '$visitorKey' },
+          },
+        },
+        { $project: { views: 1, uniqueVisitors: { $size: '$visitors' } } },
+      ]),
+      this.eventVisitModel.countDocuments({
+        tenantId: tid,
+        eventId: eid,
+        createdAt: { $gte: sevenDaysAgo },
+      }),
+      this.eventVisitModel.countDocuments({
+        tenantId: tid,
+        eventId: eid,
+        createdAt: { $gte: thirtyDaysAgo },
+      }),
+      this.orderModel.aggregate([
+        { $match: { tenantId: tid, eventId: eid, status: OrderStatus.PAID } },
+        { $group: { _id: null, paidOrders: { $sum: 1 }, revenue: { $sum: '$totalAmount' } } },
+      ]),
+      this.eventVisitModel.findOne({ tenantId: tid, eventId: eid }).sort({ createdAt: -1 }).select('createdAt').lean(),
+    ]);
+
+    const views = visitAgg[0]?.views || 0;
+    const uniqueVisitors = visitAgg[0]?.uniqueVisitors || 0;
+    const paidOrders = orderAgg[0]?.paidOrders || 0;
+    const revenue = orderAgg[0]?.revenue || 0;
+
+    return {
+      eventId,
+      title: (event as any).title,
+      views,
+      uniqueVisitors,
+      views7d: visits7d,
+      views30d: visits30d,
+      paidOrders,
+      revenue,
+      conversionRate: uniqueVisitors > 0 ? Math.round((paidOrders / uniqueVisitors) * 1000) / 10 : 0,
+      lastVisitAt: (lastVisit as any)?.createdAt || null,
+    };
+  }
 
   async resolveTenantIdFromSubdomain(subdomain: string): Promise<string | null> {
     if (!subdomain) return null;
