@@ -7,6 +7,7 @@ import { Event, EventDocument } from '../schemas/event.schema';
 import { Tenant, TenantDocument } from '../schemas/tenant.schema';
 import { ResendService } from '../resend/resend.service';
 import { RedisService } from '../redis/redis.service';
+import { publicFrontendUrl } from '../common/public-url';
 
 /**
  * Scheduled attendee emails are claimed on the order before they are sent, and
@@ -26,7 +27,7 @@ export class CronService {
   ) {}
 
   private checkoutUrl(tenant: TenantDocument | null, event: EventDocument | null) {
-    const frontend = (process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '');
+    const frontend = publicFrontendUrl();
     if (!tenant || !event) return frontend;
     return `${frontend}/event/${event.slug}?tenant=${tenant.slug}`;
   }

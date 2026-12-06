@@ -7,6 +7,7 @@ import * as crypto from 'crypto';
 import { User, UserDocument, UserRole } from '../schemas/user.schema';
 import { Tenant, TenantDocument } from '../schemas/tenant.schema';
 import { ResendService } from '../resend/resend.service';
+import { publicAdminUrl, publicFrontendUrl } from '../common/public-url';
 
 @Injectable()
 export class AuthService {
@@ -204,7 +205,7 @@ export class AuthService {
       allowedOrigins.add('http://localhost:3004');
     }
 
-    let baseUrl = process.env.FRONTEND_URL || configured[0] || 'http://localhost:3002';
+    let baseUrl = publicFrontendUrl();
     if (origin) {
       try {
         const originUrl = new URL(origin);
@@ -320,7 +321,7 @@ export class AuthService {
       resetPasswordExpires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     });
 
-    const baseUrl = process.env.ADMIN_URL || process.env.FRONTEND_URL || 'http://localhost:3003';
+    const baseUrl = publicAdminUrl();
     await this.resendService.sendPasswordResetEmail(
       email,
       `${baseUrl.replace(/\/+$/, '')}/reset-password?token=${token}`,

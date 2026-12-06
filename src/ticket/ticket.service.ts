@@ -23,6 +23,7 @@ import { ResendService } from '../resend/resend.service';
 import { Tenant, TenantDocument } from '../schemas/tenant.schema';
 import { PaystackService } from '../paystack/paystack.service';
 import { verifyDynamicQrToken } from './dynamic-qr.util';
+import { publicAdminUrl, publicFrontendUrl } from '../common/public-url';
 
 interface ScannerContext {
   userId: string;
@@ -477,7 +478,7 @@ export class TicketService {
       );
     }
 
-    const adminBase = (process.env.ADMIN_URL || 'https://admin.ticketr.org').replace(/\/+$/, '');
+    const adminBase = publicAdminUrl();
     const qrCodeUrl = `${adminBase}/admin/verify/${ticket.qrCodeHash}`;
 
     const ticketImageBuffer = await this.ticketGeneratorService.generateTicketImage({
@@ -558,7 +559,7 @@ export class TicketService {
     const order = await this.orderModel.findById(ticket.orderId);
     const tenant = order ? await this.tenantModel.findById(order.tenantId) : null;
     const walletUrl = order
-      ? `${(process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '')}/my-tickets?token=${order.walletToken}`
+      ? publicFrontendUrl(`/my-tickets?token=${order.walletToken}`)
       : '';
 
     await this.sendTicketEmail(ticket, event, tenant, walletUrl);
@@ -614,7 +615,7 @@ export class TicketService {
   ) {
     if (!ticket.attendeeEmail) return;
     const tier = await this.ticketTierModel.findById(ticket.tierId);
-    const adminBase = (process.env.ADMIN_URL || 'https://admin.ticketr.org').replace(/\/+$/, '');
+    const adminBase = publicAdminUrl();
     const qrCodeUrl = `${adminBase}/admin/verify/${ticket.qrCodeHash}`;
     const qrCodeDelivery = (event as any).qrCodeDelivery || 'STAMP_ON_TICKET';
 
@@ -687,7 +688,7 @@ export class TicketService {
     const tenant = await this.tenantModel.findById(tenantId);
     const order = await this.orderModel.findById(ticket.orderId);
     const walletUrl = order
-      ? `${(process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '')}/my-tickets?token=${order.walletToken}`
+      ? publicFrontendUrl(`/my-tickets?token=${order.walletToken}`)
       : '';
 
     await this.sendTicketEmail(ticket, event, tenant, walletUrl);
@@ -846,7 +847,7 @@ export class TicketService {
 
     const tenant = await this.tenantModel.findById(tenantId);
     const walletUrl = order
-      ? `${(process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '')}/my-tickets?token=${order.walletToken}`
+      ? publicFrontendUrl(`/my-tickets?token=${order.walletToken}`)
       : '';
     await this.sendTicketEmail(ticket, event, tenant, walletUrl);
 
@@ -1143,7 +1144,7 @@ export class TicketService {
     ticket.emailSent = false;
     await ticket.save();
 
-    const frontend = (process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '');
+    const frontend = publicFrontendUrl();
     const walletUrl = `${frontend}/my-tickets?token=${walletToken}`;
     await this.sendTicketEmail(ticket, event, tenant, walletUrl);
 

@@ -12,20 +12,20 @@ async function bootstrap() {
     process.env.FRONTEND_URL = 'https://www.ticketr.org';
   }
 
-  // Production must never email localhost links. A stale/sample env value here
-  // otherwise sends customers to an unreachable checkout or wallet.
-  if (process.env.NODE_ENV === 'production') {
-    const isLocal = (value?: string) =>
-      !value || /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(value);
-    if (isLocal(process.env.FRONTEND_URL)) {
-      process.env.FRONTEND_URL = 'https://www.ticketr.org';
-    }
-    if (isLocal(process.env.ADMIN_URL)) {
-      process.env.ADMIN_URL = 'https://admin.ticketr.org';
-    }
-    if (isLocal(process.env.SUPER_ADMIN_URL)) {
-      process.env.SUPER_ADMIN_URL = 'https://superadmin.ticketr.org';
-    }
+  // Never email or redirect to localhost, even if a deploy has a stale sample
+  // env value. This is intentionally unconditional: a production build can
+  // run with NODE_ENV unset, and a localhost link in a ticket email is always
+  // wrong for the recipient.
+  const isLocal = (value?: string) =>
+    !value || /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)([:/]|$)/i.test(value);
+  if (isLocal(process.env.FRONTEND_URL)) {
+    process.env.FRONTEND_URL = 'https://www.ticketr.org';
+  }
+  if (isLocal(process.env.ADMIN_URL)) {
+    process.env.ADMIN_URL = 'https://admin.ticketr.org';
+  }
+  if (isLocal(process.env.SUPER_ADMIN_URL)) {
+    process.env.SUPER_ADMIN_URL = 'https://super-admin.ticketr.org';
   }
 
   // rawBody is required so Paystack webhook signatures are verified against the

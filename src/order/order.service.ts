@@ -21,6 +21,7 @@ import { Ticket, TicketDocument, TicketStatus } from '../schemas/ticket.schema';
 import { createDynamicQrToken } from '../ticket/dynamic-qr.util';
 import { Payout, PayoutDocument, PayoutStatus } from '../schemas/payout.schema';
 import { PaystackService } from '../paystack/paystack.service';
+import { publicAdminUrl, publicFrontendUrl } from '../common/public-url';
 import { ResendService } from '../resend/resend.service';
 import { RedisService } from '../redis/redis.service';
 import { TicketGeneratorService } from '../ticket-generator/ticket-generator.service';
@@ -835,7 +836,7 @@ export class OrderService {
     const event = await this.eventModel.findById(order.eventId);
     if (!event) throw new NotFoundException('Event for this order no longer exists');
 
-    const frontend = (process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '');
+    const frontend = publicFrontendUrl();
     const walletUrl = `${frontend}/my-tickets?token=${order.walletToken}`;
 
     const existingTickets = await this.ticketModel.find({ orderId: order._id.toString() }).exec();
@@ -986,7 +987,7 @@ export class OrderService {
     if (!ticket.attendeeEmail) return;
     try {
       const tier = await this.ticketTierModel.findById(ticket.tierId);
-      const adminBase = (process.env.ADMIN_URL || 'https://admin.ticketr.org').replace(/\/+$/, '');
+      const adminBase = publicAdminUrl();
       const qrCodeUrl = `${adminBase}/admin/verify/${ticket.qrCodeHash}`;
       const qrCodeDelivery = (event as any).qrCodeDelivery || 'STAMP_ON_TICKET';
 
@@ -1190,7 +1191,7 @@ export class OrderService {
     const event = await this.eventModel.findById(order.eventId);
     if (!tenant || !event) throw new NotFoundException('The event is no longer available');
 
-    const frontend = (process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '');
+    const frontend = publicFrontendUrl();
     const publicFrontend =
       /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(frontend)
         ? 'https://www.ticketr.org'
@@ -1535,7 +1536,7 @@ export class OrderService {
       .limit(10)
       .exec();
 
-    const frontend = (process.env.FRONTEND_URL || 'http://localhost:3002').replace(/\/+$/, '');
+    const frontend = publicFrontendUrl();
     let devLink: string | undefined;
 
     if (orders.length) {
@@ -1820,12 +1821,7 @@ export class OrderService {
 
     const event = order.eventId as any as EventDocument;
     const tenant = await this.tenantModel.findById(order.tenantId);
-    const configuredFrontend = (process.env.FRONTEND_URL || '').replace(/\/+$/, '');
-    const frontend =
-      !configuredFrontend ||
-      /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(configuredFrontend)
-        ? 'https://www.ticketr.org'
-        : configuredFrontend;
+    const frontend = publicFrontendUrl();
     const checkoutUrl = `${frontend}/pay/${order.walletToken}`;
 
     const delivery = await this.resendService.sendPaymentReminder({
@@ -1936,7 +1932,7 @@ export class OrderService {
     const event = await this.eventModel.findById(order.eventId);
     const tenant = await this.tenantModel.findById(order.tenantId);
     if (!event) throw new NotFoundException('Event not found');
-    const walletUrl = `${(process.env.FRONTEND_URL || 'https://www.ticketr.org').replace(/\/+$/, '')}/my-tickets?token=${order.walletToken}`;
+    const walletUrl = publicFrontendUrl(`/my-tickets?token=${order.walletToken}`);
 
     const tickets = await this.ticketModel.find({ orderId: order._id.toString() });
     for (const ticket of tickets) {
