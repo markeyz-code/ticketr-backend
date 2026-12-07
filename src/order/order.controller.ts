@@ -380,6 +380,17 @@ export class OrderController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORGANIZER, UserRole.SUPER_ADMIN)
+  @Delete('admin/:id/purge-test')
+  async purgeTestOrder(@Request() req, @Param('id') orderId: string) {
+    return this.orderService.purgeTestOrder(
+      orderId,
+      req.user.userId,
+      req.user.role === UserRole.SUPER_ADMIN ? undefined : req.user.tenantId,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.SUPER_ADMIN)
   @Delete('admin/:id')
   async deleteOrder(@Request() req, @Param('id') orderId: string) {
     const result = await this.orderService.deleteOrder(

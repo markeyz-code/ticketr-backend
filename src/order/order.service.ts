@@ -1425,6 +1425,33 @@ export class OrderService {
     return { success: true, message: 'Order deleted and inventory returned' };
   }
 
+  async purgeTestOrder(orderId: string, adminUserId: string, tenantId?: string) {
+    const order = await this.findOrderForTenant(orderId, tenantId);
+    const isZeroValueTest =
+      Number(order.amountPaid || 0) === 0 &&
+      (order.paymentMethod === 'INTERNAL_ISSUANCE' || order.status === OrderStatus.CANCELLED);
+    if (!isZeroValueTest) {
+      throw new BadRequestException('Only zero-payment internal or cancelled test orders can be purged');
+    }
+    const tickets = await this.ticketModel.find({ orderId: order._id.toString() });
+    if (tickets.some((ticket) => ticket.status === TicketStatus.CHECKED_IN)) {
+      throw new BadRequestException('A checked-in test ticket cannot be purged');
+    }
+    if (order.reservationState === 'HELD') {
+      await this.releaseOrderReservation(order, 'Test order purged by organizer');
+    }
+    for (const ticket of tickets) {
+      await this.ticketTierModel.updateOne(
+        { _id: ticket.tierId, soldCount: { $gt: 0 } },
+        { $inc: { soldCount: -1 } },
+      );
+      await this.ticketModel.deleteOne({ _id: ticket._id });
+    }
+    await this.restorePromoUsage(order);
+    await this.orderModel.deleteOne({ _id: order._id });
+    return { success: true, message: 'Test order and its tickets were purged', orderNumber: order.orderNumber };
+  }
+
   private async restorePromoUsage(order: OrderDocument) {
     if (!order.promoCode) return;
     await this.eventModel.updateOne(

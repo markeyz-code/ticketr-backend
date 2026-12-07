@@ -32,6 +32,7 @@ import { AuditInterceptor } from './audit/audit.interceptor';
 import { ScheduleModule } from '@nestjs/schedule';
 import { EmailLogModule } from './email-log/email-log.module';
 import { PayoutModule } from './payout/payout.module';
+import { VotingModule } from './voting/voting.module';
 
 @Module({
   imports: [
@@ -135,6 +136,7 @@ import { PayoutModule } from './payout/payout.module';
     CommunicationsModule,
     EmailLogModule,
     PayoutModule,
+    VotingModule,
   ],
   controllers: [AppController],
   providers: [

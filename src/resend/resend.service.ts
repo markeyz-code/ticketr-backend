@@ -348,6 +348,51 @@ export class ResendService {
     }
   }
 
+  async sendVotingOtpEmail(payload: {
+    toEmail: string;
+    campaignTitle: string;
+    code: string;
+    expiresMinutes?: number;
+  }) {
+    try {
+      const htmlContent = `
+        <!DOCTYPE html>
+        <html>
+        <body style="margin:0;padding:32px 16px;background:#F7F5EF;font-family:Inter,Segoe UI,Arial,sans-serif;color:#0A1F1A">
+          <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #DDE3DD;border-radius:20px;overflow:hidden">
+            <div style="padding:28px 30px;background:#0A1F1A;color:#F6F5EF">
+              <p style="margin:0;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#D8F26B;font-weight:700">Ticketr voting</p>
+              <h1 style="margin:8px 0 0;font-size:24px;line-height:1.2">Confirm your vote</h1>
+            </div>
+            <div style="padding:28px 30px">
+              <p style="margin:0 0 16px;font-size:15px;line-height:1.6">Use this one-time code to verify your email and continue voting in <strong>${this.escapeHtml(payload.campaignTitle)}</strong>.</p>
+              <div style="text-align:center;margin:24px 0;padding:20px;border:1px dashed #C9D5CE;border-radius:14px;background:#F8FAF7">
+                <span style="font-size:34px;font-weight:800;letter-spacing:10px;color:#0F4D3F">${this.escapeHtml(payload.code)}</span>
+              </div>
+              <p style="margin:0;font-size:13px;color:#6B7280">This code expires in ${payload.expiresMinutes || 10} minutes. If you did not request it, ignore this email.</p>
+            </div>
+            <div style="padding:18px 30px;background:#F7F5EF;font-size:11px;color:#94A3B8;text-align:center">Powered by Ticketr · ticketr.org</div>
+          </div>
+        </body>
+        </html>`;
+      if (this.isMock()) {
+        this.logger.log(`[MOCK EMAIL] Voting OTP for ${payload.toEmail}: ${payload.code}`);
+        return { success: true, mock: true };
+      }
+      const { error } = await this.resend.emails.send({
+        from: this.fromEmail,
+        to: payload.toEmail,
+        subject: `Your voting code for ${payload.campaignTitle}`,
+        html: htmlContent,
+      });
+      if (error) throw new Error(error.message);
+      return { success: true };
+    } catch (error: any) {
+      this.logger.error(`Voting OTP failed for ${payload.toEmail}`, error);
+      return { success: false, error: error?.message || 'OTP email failed' };
+    }
+  }
+
   async sendLoginOTPEmail(toEmail: string, otp: string, customerName: string) {
     try {
       const htmlContent = `
