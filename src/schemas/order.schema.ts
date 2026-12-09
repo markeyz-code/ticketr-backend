@@ -38,6 +38,9 @@ export class OrderItem {
   @Prop({ required: true })
   subtotal: number;
 
+  @Prop({ default: false })
+  assignGuestsLater?: boolean;
+
   @Prop({ type: [{ name: String, email: String, departmentCode: String, customData: { type: Map, of: String } }] })
   attendees?: { name: string; email: string; departmentCode?: string; customData?: Map<string, string> }[];
 }

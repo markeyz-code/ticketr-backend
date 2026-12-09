@@ -1,7 +1,8 @@
 import * as crypto from 'crypto';
 
 const WINDOW_MS = 60_000;
-const VERSION = 'tq1';
+const LEGACY_VERSION = 'tq1';
+const SEEDED_VERSION = 'tq2';
 
 function secret(): string {
   return (
@@ -11,38 +12,93 @@ function secret(): string {
   );
 }
 
-function signature(ticketId: string, window: number): string {
+function signature(ticketId: string, window: number, signingSecret: string): string {
   return crypto
-    .createHmac('sha256', secret())
+    .createHmac('sha256', signingSecret)
     .update(`${ticketId}.${window}`)
     .digest('base64url')
     .slice(0, 32);
 }
 
-export function createDynamicQrToken(ticketId: string, now = Date.now()) {
+export function generateQrSeed(): string {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+export function generatePassToken(): string {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+export function createDynamicQrToken(
+  ticketId: string,
+  now = Date.now(),
+  qrSeed?: string,
+) {
   const window = Math.floor(now / WINDOW_MS);
+  const version = qrSeed ? SEEDED_VERSION : LEGACY_VERSION;
+  const signingSecret = qrSeed || secret();
   return {
-    token: `${VERSION}.${ticketId}.${window}.${signature(ticketId, window)}`,
+    token: `${version}.${ticketId}.${window}.${signature(ticketId, window, signingSecret)}`,
     expiresAt: new Date((window + 2) * WINDOW_MS),
     refreshAt: new Date((window + 1) * WINDOW_MS),
   };
 }
 
-export function verifyDynamicQrToken(token: string, now = Date.now()): string | null {
+export function parseDynamicQrToken(token: string): {
+  version: 'tq1' | 'tq2';
+  ticketId: string;
+  window: number;
+  provided: string;
+} | null {
   const parts = String(token || '').split('.');
-  if (parts.length !== 4 || parts[0] !== VERSION) return null;
-  const [, ticketId, rawWindow, provided] = parts;
+  if (parts.length !== 4) return null;
+  const [version, ticketId, rawWindow, provided] = parts;
+  if (version !== LEGACY_VERSION && version !== SEEDED_VERSION) return null;
   const window = Number(rawWindow);
-  if (!ticketId || !Number.isFinite(window)) return null;
+  if (!ticketId || !Number.isFinite(window) || !provided) return null;
+  return { version, ticketId, window, provided };
+}
 
+export function verifyDynamicQrToken(
+  token: string,
+  now = Date.now(),
+): string | null {
+  const parsed = parseDynamicQrToken(token);
+  if (!parsed || parsed.version !== LEGACY_VERSION) return null;
   const current = Math.floor(now / WINDOW_MS);
-  if (window < current - 1 || window > current + 1) return null;
+  if (parsed.window < current - 1 || parsed.window > current + 1) return null;
 
-  const expected = signature(ticketId, window);
+  const expected = signature(parsed.ticketId, parsed.window, secret());
   try {
-    const ok = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(provided));
-    return ok ? ticketId : null;
+    const ok = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(parsed.provided));
+    return ok ? parsed.ticketId : null;
   } catch {
     return null;
+  }
+}
+
+export function verifySeededDynamicQrToken(
+  token: string,
+  expectedTicketId: string,
+  qrSeed: string,
+  now = Date.now(),
+  windowTolerance = 1,
+): boolean {
+  const parsed = parseDynamicQrToken(token);
+  if (!parsed || parsed.version !== SEEDED_VERSION || !qrSeed) return false;
+  if (parsed.ticketId !== expectedTicketId) return false;
+
+  const current = Math.floor(now / WINDOW_MS);
+  if (
+    parsed.window < current - windowTolerance ||
+    parsed.window > current + windowTolerance
+  ) {
+    return false;
+  }
+
+  const expected = signature(parsed.ticketId, parsed.window, qrSeed);
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(parsed.provided));
+  } catch {
+    return false;
   }
 }

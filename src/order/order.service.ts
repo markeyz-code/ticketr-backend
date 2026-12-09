@@ -18,7 +18,12 @@ import {
 } from '../schemas/event.schema';
 import { Tenant, TenantDocument, TenantStatus } from '../schemas/tenant.schema';
 import { Ticket, TicketDocument, TicketStatus } from '../schemas/ticket.schema';
-import { createDynamicQrToken } from '../ticket/dynamic-qr.util';
+import {
+  createDynamicQrToken,
+  generatePassToken,
+  generateQrSeed,
+} from '../ticket/dynamic-qr.util';
+import { resolvePassesPerUnit } from '../ticket/tier-units.util';
 import { Payout, PayoutDocument, PayoutStatus } from '../schemas/payout.schema';
 import { PaystackService } from '../paystack/paystack.service';
 import { publicAdminUrl, publicFrontendUrl } from '../common/public-url';
@@ -49,6 +54,7 @@ export interface CreateOrderDto {
   items: Array<{
     tierId: string;
     quantity: number;
+    assignGuestsLater?: boolean;
     attendees?: Array<{
       name: string;
       email: string;
@@ -81,13 +87,11 @@ export class OrderService {
   // Pricing helpers (one source of truth for checkout and fulfillment)
   // ---------------------------------------------------------------------------
 
-  /** How many physical tickets one purchased unit produces (couples, tables...). */
-  ticketUnitsPerQuantity(tier: { name?: string; isCoupleTicket?: boolean } | null): number {
-    if (!tier) return 1;
-    if (tier.isCoupleTicket) return 2;
-    const match = (tier.name || '').match(/table\s+(?:of|for)?\s*(\d+)/i);
-    if (match) return Math.max(1, parseInt(match[1], 10));
-    return 1;
+  /** How many physical tickets one purchased unit produces (couples, groups, tables...). */
+  ticketUnitsPerQuantity(
+    tier: { name?: string; isCoupleTicket?: boolean; passesPerUnit?: number } | null,
+  ): number {
+    return resolvePassesPerUnit(tier);
   }
 
   calculateItemMarkup(subtotal: number, quantity: number, tier: MarkupSettings): number {
@@ -461,6 +465,7 @@ export class OrderService {
         subtotal: itemSubtotal,
         markupAmount: itemMarkup,
         reservedUnits: units,
+        assignGuestsLater: !!item.assignGuestsLater,
         attendees: item.attendees || [],
       });
       reservations.push({ tierId: tier._id.toString(), units });
@@ -873,18 +878,39 @@ export class OrderService {
         .toString()
         .toUpperCase();
 
+      const emailedAddresses = new Set<string>();
       for (let i = alreadyGenerated; i < ticketsToGenerate; i++) {
         const attendee = item.attendees?.[i];
-        let attendeeName = attendee?.name?.trim() || order.customerName;
-        if (tierDoc?.isCoupleTicket) {
-          attendeeName = `${attendeeName} (${i % 2 === 0 ? 'Male' : 'Female'})`;
-        } else if (unitsPerQuantity > 1) {
-          const guestNumber = (i % unitsPerQuantity) + 1;
-          attendeeName = `${attendeeName} (Guest ${guestNumber})`;
+        const isGroup = unitsPerQuantity > 1;
+        const seatIndex = (i % unitsPerQuantity) + 1;
+        const hasNamedAttendee = !!(attendee?.name?.trim() && attendee?.email?.trim());
+        const isUnassignedGroupPass =
+          isGroup &&
+          ((item.assignGuestsLater && i > 0 && !hasNamedAttendee) ||
+            (!item.assignGuestsLater && !hasNamedAttendee && i > 0 && !item.attendees?.[0]?.name));
+
+        let attendeeName: string | undefined;
+        let attendeeEmail: string | undefined;
+        let originalAttendeeEmail: string | undefined;
+
+        if (!isUnassignedGroupPass) {
+          const rawName = attendee?.name?.trim() || order.customerName;
+          const sameNameAsBuyer =
+            rawName.toLowerCase() === order.customerName.trim().toLowerCase();
+          if (tierDoc?.isCoupleTicket && sameNameAsBuyer) {
+            attendeeName = `${rawName} (${i % 2 === 0 ? 'Male' : 'Female'})`;
+          } else if (isGroup && sameNameAsBuyer) {
+            attendeeName = `${rawName} (Guest ${seatIndex})`;
+          } else {
+            attendeeName = rawName;
+          }
+          attendeeEmail = (attendee?.email || order.customerEmail).toLowerCase().trim();
+          originalAttendeeEmail = attendeeEmail;
         }
 
-        const attendeeEmail = (attendee?.email || order.customerEmail).toLowerCase();
         const customData = attendee?.customData || {};
+        const qrSeed = generateQrSeed();
+        const passToken = generatePassToken();
 
         let ticket: TicketDocument | null = null;
         let attempt = 0;
@@ -912,8 +938,14 @@ export class OrderService {
               customData,
               attendeeName,
               attendeeEmail,
-              originalAttendeeEmail: attendeeEmail,
+              originalAttendeeEmail,
               qrCodeHash,
+              qrSeed,
+              passToken,
+              isGroupTicket: isGroup,
+              groupSize: unitsPerQuantity,
+              seatIndex,
+              claimedAt: !isUnassignedGroupPass && isGroup ? new Date() : undefined,
               status: TicketStatus.ISSUED,
               isComplimentary: order.paymentMethod === 'INTERNAL_ISSUANCE',
             });
@@ -928,7 +960,16 @@ export class OrderService {
         if (!ticket) throw new ConflictException('Could not allocate a unique ticket number');
         nextIndex++;
 
-        await this.sendTicketEmail(ticket, event, tenant, walletUrl);
+        if (attendeeEmail) {
+          const isBuyerEmail = attendeeEmail === order.customerEmail.toLowerCase().trim();
+          if (!isBuyerEmail || !emailedAddresses.has(attendeeEmail)) {
+            const targetWalletUrl = isBuyerEmail
+              ? walletUrl
+              : `${frontend}/my-tickets?pass=${ticket.passToken}`;
+            await this.sendTicketEmail(ticket, event, tenant, targetWalletUrl);
+            emailedAddresses.add(attendeeEmail);
+          }
+        }
       }
     }
 
@@ -1464,6 +1505,45 @@ export class OrderService {
   // Wallet (secure buyer access)
   // ---------------------------------------------------------------------------
 
+  private async ensureTicketSeeds(tickets: TicketDocument[]): Promise<void> {
+    for (const ticket of tickets) {
+      let dirty = false;
+      if (!ticket.qrSeed) {
+        ticket.qrSeed = generateQrSeed();
+        dirty = true;
+      }
+      if (!ticket.passToken) {
+        ticket.passToken = generatePassToken();
+        dirty = true;
+      }
+      if (dirty) await ticket.save();
+    }
+  }
+
+  private serializeWalletTicket(ticket: TicketDocument) {
+    return {
+      id: ticket._id.toString(),
+      ticketNumber: ticket.ticketNumber,
+      attendeeName: ticket.attendeeName,
+      attendeeEmail: ticket.attendeeEmail,
+      departmentCode: ticket.departmentCode,
+      status: ticket.status,
+      checkedInAt: ticket.checkedInAt,
+      tier: (ticket.tierId as any)?.name,
+      tierPrice: (ticket.tierId as any)?.price ?? 0,
+      hasPdfTemplate: !!(ticket.tierId as any)?.templateImageUrl,
+      isResaleable: ticket.isResaleable,
+      transferCount: ticket.transferCount || 0,
+      qrCodeHash: ticket.qrCodeHash,
+      qrSeed: ticket.qrSeed,
+      passToken: ticket.passToken,
+      isGroupTicket: !!ticket.isGroupTicket,
+      groupSize: ticket.groupSize || 1,
+      seatIndex: ticket.seatIndex || 1,
+      claimedAt: ticket.claimedAt,
+    };
+  }
+
   async getWalletQrTokens(walletToken: string) {
     if (!walletToken || walletToken.length < 32) {
       throw new BadRequestException('Invalid wallet link');
@@ -1475,12 +1555,11 @@ export class OrderService {
         orderId: { $in: orders.map((order) => order._id.toString()) },
         status: { $in: [TicketStatus.ISSUED, TicketStatus.CHECKED_IN] },
       })
-      .select('_id ticketNumber status')
-      .lean()
       .exec();
+    await this.ensureTicketSeeds(tickets);
     return {
       tickets: tickets.map((ticket) => {
-        const qr = createDynamicQrToken(ticket._id.toString());
+        const qr = createDynamicQrToken(ticket._id.toString(), Date.now(), ticket.qrSeed);
         return {
           id: ticket._id.toString(),
           ticketNumber: ticket.ticketNumber,
@@ -1512,6 +1591,7 @@ export class OrderService {
           .populate('tierId')
           .sort({ createdAt: 1 })
           .exec();
+        await this.ensureTicketSeeds(tickets);
         return {
           orderId: order._id.toString(),
           orderNumber: order.orderNumber,
@@ -1529,24 +1609,71 @@ export class OrderService {
           tenant: order.tenantId
             ? { name: (order.tenantId as any).name, slug: (order.tenantId as any).slug }
             : null,
-          tickets: tickets.map((ticket) => ({
-            id: ticket._id.toString(),
-            ticketNumber: ticket.ticketNumber,
-            attendeeName: ticket.attendeeName,
-            attendeeEmail: ticket.attendeeEmail,
-            departmentCode: ticket.departmentCode,
-            status: ticket.status,
-            checkedInAt: ticket.checkedInAt,
-            tier: (ticket.tierId as any)?.name,
-            tierPrice: (ticket.tierId as any)?.price ?? 0,
-            hasPdfTemplate: !!(ticket.tierId as any)?.templateImageUrl,
-            isResaleable: ticket.isResaleable,
-            transferCount: ticket.transferCount || 0,
-            qrCodeHash: ticket.qrCodeHash,
-          })),
+          tickets: tickets.map((ticket) => this.serializeWalletTicket(ticket)),
         };
       }),
     );
+  }
+
+  async getPassWallet(passToken: string) {
+    if (!passToken || passToken.length < 24) {
+      throw new BadRequestException('Invalid pass link');
+    }
+    const ticket = await this.ticketModel
+      .findOne({ passToken })
+      .populate('tierId')
+      .exec();
+    if (!ticket) throw new NotFoundException('This pass link is invalid or has expired');
+    await this.ensureTicketSeeds([ticket]);
+
+    const order = await this.orderModel
+      .findById(ticket.orderId)
+      .populate('eventId')
+      .populate('tenantId')
+      .exec();
+    if (!order) throw new NotFoundException('Order for this pass no longer exists');
+
+    return [
+      {
+        orderId: order._id.toString(),
+        orderNumber: order.orderNumber,
+        status: order.status,
+        isSinglePassView: true,
+        event: this.serializeEvent(order.eventId as any),
+        tenant: order.tenantId
+          ? { name: (order.tenantId as any).name, slug: (order.tenantId as any).slug }
+          : null,
+        tickets: [this.serializeWalletTicket(ticket)],
+      },
+    ];
+  }
+
+  async getPassQrToken(passToken: string) {
+    if (!passToken || passToken.length < 24) {
+      throw new BadRequestException('Invalid pass link');
+    }
+    const ticket = await this.ticketModel
+      .findOne({
+        passToken,
+        status: { $in: [TicketStatus.ISSUED, TicketStatus.CHECKED_IN] },
+      })
+      .exec();
+    if (!ticket) throw new NotFoundException('This pass link is invalid or has expired');
+    await this.ensureTicketSeeds([ticket]);
+    const qr = createDynamicQrToken(ticket._id.toString(), Date.now(), ticket.qrSeed);
+    return {
+      tickets: [
+        {
+          id: ticket._id.toString(),
+          ticketNumber: ticket.ticketNumber,
+          status: ticket.status,
+          token: qr.token,
+          expiresAt: qr.expiresAt,
+          refreshAt: qr.refreshAt,
+        },
+      ],
+      serverTime: new Date(),
+    };
   }
 
   /**
@@ -1725,6 +1852,8 @@ export class OrderService {
       resalePriceCapPercent: event.resalePriceCapPercent ?? 100,
       resaleEnabled: event.resaleEnabled !== false,
       transferPolicy: event.transferPolicy,
+      requireIdAtGate: !!event.requireIdAtGate,
+      identityLabel: event.identityLabel || 'Government-issued photo ID',
     };
   }
 

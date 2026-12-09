@@ -107,6 +107,20 @@ export class OrderController {
     return this.orderService.getWallet(token);
   }
 
+  /** Single-pass guest view / claim QR tokens (does not expose sibling passes in the order). */
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Get('pass/:passToken/qr')
+  async getPassQr(@Param('passToken') passToken: string) {
+    return this.orderService.getPassQrToken(passToken);
+  }
+
+  /** Single-pass guest view (scoped to one passToken). */
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('pass/:passToken')
+  async getPass(@Param('passToken') passToken: string) {
+    return this.orderService.getPassWallet(passToken);
+  }
+
   /** Enumeration-safe: emails a private link instead of returning tickets. */
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('wallet/request-link')

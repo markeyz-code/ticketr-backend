@@ -15,6 +15,7 @@ import { Tenant, TenantDocument } from '../schemas/tenant.schema';
 import { Ticket, TicketDocument, TicketStatus } from '../schemas/ticket.schema';
 import { Order, OrderDocument, OrderStatus } from '../schemas/order.schema';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { resolvePassesPerUnit } from '../ticket/tier-units.util';
 
 function escapeRegex(input: string): string {
   return String(input).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -44,6 +45,7 @@ export class EventService {
     const sold = tier.soldCount || 0;
     const reserved = tier.reservedCount || 0;
     const remaining = Math.max(0, tier.capacity - sold - reserved);
+    const passesPerUnit = resolvePassesPerUnit(tier);
     return {
       _id: tier._id,
       name: tier.name,
@@ -56,7 +58,8 @@ export class EventService {
       soldOut: remaining <= 0,
       sellThrough: tier.capacity > 0 ? Math.round((sold / tier.capacity) * 100) : 0,
       maxPerPurchase: tier.maxPerPurchase || 5,
-      isCoupleTicket: !!tier.isCoupleTicket,
+      isCoupleTicket: !!tier.isCoupleTicket || passesPerUnit === 2,
+      passesPerUnit,
       isActive: tier.isActive,
       templateImageUrl: tier.templateImageUrl,
       salesStartAt: tier.salesStartAt,
@@ -161,6 +164,7 @@ export class EventService {
         capacity: number;
         maxPerPurchase?: number;
         isCoupleTicket?: boolean;
+        passesPerUnit?: number;
         markupFee?: number;
         markupFeeType?: MarkupFeeType;
         markupStrategy?: MarkupStrategy;
@@ -312,6 +316,18 @@ export class EventService {
         );
       }
 
+      const passesPerUnit =
+        t.passesPerUnit !== undefined
+          ? Math.floor(Number(t.passesPerUnit))
+          : t.isCoupleTicket
+            ? 2
+            : resolvePassesPerUnit({ name });
+      if (!Number.isFinite(passesPerUnit) || passesPerUnit < 1 || passesPerUnit > 50) {
+        throw new BadRequestException(
+          `Passes per ticket for “${name}” must be between 1 and 50`,
+        );
+      }
+
       return {
         name,
         description: t.description || '',
@@ -319,7 +335,8 @@ export class EventService {
         capacity,
         maxPerPurchase,
         isActive: t.isActive !== false,
-        isCoupleTicket: !!t.isCoupleTicket,
+        isCoupleTicket: !!t.isCoupleTicket || passesPerUnit === 2,
+        passesPerUnit,
         // Platform markup is managed by Ticketr admins, never by organizers.
         markupFee: 0,
         markupFeeType: MarkupFeeType.FLAT,
@@ -886,11 +903,24 @@ export class EventService {
     if (body.salesEndAt !== undefined) {
       updateData.salesEndAt = body.salesEndAt ? new Date(body.salesEndAt) : undefined;
     }
-    if (body.isCoupleTicket !== undefined) {
-      if ((tier.soldCount || 0) > 0) {
+    if (body.passesPerUnit !== undefined) {
+      const passes = Math.floor(Number(body.passesPerUnit));
+      if (!Number.isFinite(passes) || passes < 1 || passes > 50) {
+        throw new BadRequestException('Passes per ticket must be between 1 and 50');
+      }
+      const currentPasses = resolvePassesPerUnit(tier);
+      if (passes !== currentPasses && ((tier.soldCount || 0) > 0 || (tier.reservedCount || 0) > 0)) {
+        throw new BadRequestException('Passes per ticket cannot change after sales have started');
+      }
+      updateData.passesPerUnit = passes;
+      updateData.isCoupleTicket = passes === 2;
+    } else if (body.isCoupleTicket !== undefined) {
+      const nextCouple = !!body.isCoupleTicket;
+      if (nextCouple !== !!tier.isCoupleTicket && ((tier.soldCount || 0) > 0 || (tier.reservedCount || 0) > 0)) {
         throw new BadRequestException('Ticket type cannot change after sales have started');
       }
-      updateData.isCoupleTicket = !!body.isCoupleTicket;
+      updateData.isCoupleTicket = nextCouple;
+      updateData.passesPerUnit = nextCouple ? 2 : 1;
     }
 
     const updated = await this.ticketTierModel.findByIdAndUpdate(tier._id, { $set: updateData }, { new: true });

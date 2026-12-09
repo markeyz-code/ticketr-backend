@@ -57,6 +57,10 @@ export class TicketTier {
 
   @Prop({ default: false })
   isCoupleTicket: boolean;
+
+  /** Number of individual passes/tickets generated per purchased unit (1=Single, 2=Couple, 5=Group of 5, etc.). */
+  @Prop({ min: 1 })
+  passesPerUnit?: number;
 }
 
 export const TicketTierSchema = SchemaFactory.createForClass(TicketTier);

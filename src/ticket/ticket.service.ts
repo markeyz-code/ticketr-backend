@@ -22,7 +22,13 @@ import { TicketGeneratorService } from '../ticket-generator/ticket-generator.ser
 import { ResendService } from '../resend/resend.service';
 import { Tenant, TenantDocument } from '../schemas/tenant.schema';
 import { PaystackService } from '../paystack/paystack.service';
-import { verifyDynamicQrToken } from './dynamic-qr.util';
+import {
+  generatePassToken,
+  generateQrSeed,
+  parseDynamicQrToken,
+  verifyDynamicQrToken,
+  verifySeededDynamicQrToken,
+} from './dynamic-qr.util';
 import { publicAdminUrl, publicFrontendUrl } from '../common/public-url';
 
 interface ScannerContext {
@@ -35,6 +41,7 @@ interface ScannerContext {
 
 interface AccessContext {
   walletToken?: string;
+  passToken?: string;
   userId?: string;
   tenantId?: string;
   role?: string;
@@ -79,8 +86,15 @@ export class TicketService {
       if (!event) throw new ForbiddenException('That event does not belong to your organization');
     }
 
-    const dynamicTicketId = token.startsWith('tq1.') ? verifyDynamicQrToken(token) : null;
-    if (token.startsWith('tq1.') && !dynamicTicketId) {
+    const parsedDynamic = parseDynamicQrToken(token);
+    const dynamicTicketId =
+      parsedDynamic?.version === 'tq1'
+        ? verifyDynamicQrToken(token)
+        : parsedDynamic?.version === 'tq2'
+          ? parsedDynamic.ticketId
+          : null;
+
+    if (parsedDynamic && !dynamicTicketId) {
       return {
         valid: false,
         alreadyCheckedIn: false,
@@ -114,6 +128,17 @@ export class TicketService {
       throw new NotFoundException(
         'This ticket is not valid for your organization. Check the event and try again.',
       );
+    }
+
+    if (
+      parsedDynamic?.version === 'tq2' &&
+      !verifySeededDynamicQrToken(token, ticket._id.toString(), ticket.qrSeed || '')
+    ) {
+      return {
+        valid: false,
+        alreadyCheckedIn: false,
+        message: 'This live QR code has expired. Ask the attendee to refresh their wallet.',
+      };
     }
 
     const ticketEvent = (event || ticket.eventId) as any;
@@ -168,6 +193,8 @@ export class TicketService {
       throw new BadRequestException('This ticket has been cancelled');
     }
 
+    const groupMeta = await this.buildGroupMeta(ticket);
+
     if (commit && (ticketEvent as any)?.requireIdAtGate && !ctx.identityConfirmed) {
       return {
         valid: false,
@@ -175,16 +202,20 @@ export class TicketService {
         identityRequired: true,
         identityLabel: (ticketEvent as any).identityLabel || 'Government-issued photo ID',
         ticketNumber: ticket.ticketNumber,
-        attendeeName: ticket.attendeeName,
+        attendeeName: ticket.attendeeName || (ticket.isGroupTicket ? `Unassigned pass (${groupMeta.seatIndex} of ${groupMeta.groupSize})` : undefined),
         tierName: (ticket.tierId as any)?.name || 'Standard',
         eventName: (ticket.eventId as any)?.title || (ticketEvent as any)?.title || 'Event',
-        message: `Verify the attendee's ${(ticketEvent as any).identityLabel || 'photo ID'} before admitting.`,
+        ...groupMeta,
+        message: ticket.attendeeName
+          ? `Verify the attendee's ${(ticketEvent as any).identityLabel || 'photo ID'} before admitting.`
+          : `Unassigned group pass — verify the holder's ${(ticketEvent as any).identityLabel || 'photo ID'} or ask them to claim this pass first.`,
       };
     }
 
     if (ticket.status === TicketStatus.CHECKED_IN) {
-      if (!commit) return this.reentryPreview(ticket, ticketEvent);
-      return this.handleReentry(ticket, ticketEvent, ctx.userId);
+      if (!commit) return { ...this.reentryPreview(ticket, ticketEvent), ...groupMeta };
+      const reentryResult = await this.handleReentry(ticket, ticketEvent, ctx.userId);
+      return { ...reentryResult, ...groupMeta };
     }
 
     if (!commit) {
@@ -195,22 +226,63 @@ export class TicketService {
         attendeeName: ticket.attendeeName,
         tierName: (ticket.tierId as any)?.name || 'Standard',
         eventName: (ticket.eventId as any)?.title || 'Event',
+        ...groupMeta,
         message: 'Ticket is valid and ready to be checked in.',
       };
     }
 
+    const admitted = await this.admitIssuedTicket(ticket, ctx.userId, new Date());
+    if (!admitted.valid) {
+      return { ...admitted, ...groupMeta };
+    }
+    return {
+      ...admitted,
+      tierName: (ticket.tierId as any)?.name || 'Standard',
+      eventName: (ticket.eventId as any)?.title || 'Event',
+      ...groupMeta,
+    };
+  }
+
+  private async buildGroupMeta(ticket: TicketDocument) {
+    const groupSize = ticket.groupSize || 1;
+    const seatIndex = ticket.seatIndex || 1;
+    if (!ticket.isGroupTicket && groupSize <= 1) {
+      return {
+        isGroupTicket: false,
+        groupSize: 1,
+        seatIndex: 1,
+        siblingRemaining: 0,
+      };
+    }
+    const siblingRemaining = await this.ticketModel.countDocuments({
+      orderId: ticket.orderId,
+      _id: { $ne: ticket._id },
+      status: TicketStatus.ISSUED,
+    });
+    return {
+      isGroupTicket: true,
+      groupSize,
+      seatIndex,
+      siblingRemaining,
+    };
+  }
+
+  private async admitIssuedTicket(
+    ticket: TicketDocument,
+    userId: string,
+    scanTime: Date,
+  ) {
     // Atomic compare-and-set: two scanners racing on the same ticket can never
     // both succeed. The loser is told it was already scanned.
-    const now = new Date();
     const updated = await this.ticketModel
       .findOneAndUpdate(
         { _id: ticket._id, status: TicketStatus.ISSUED },
         {
           $set: {
             status: TicketStatus.CHECKED_IN,
-            checkedInAt: now,
-            checkedInBy: ctx.userId,
-            lastEntryAt: now,
+            checkedInAt: scanTime,
+            checkedInBy: userId,
+            lastEntryAt: scanTime,
           },
           $inc: { scanCount: 1 },
         },
@@ -231,8 +303,6 @@ export class TicketService {
       alreadyCheckedIn: false,
       ticketNumber: updated.ticketNumber,
       attendeeName: updated.attendeeName,
-      tierName: (ticket.tierId as any)?.name || 'Standard',
-      eventName: (ticket.eventId as any)?.title || 'Event',
       checkedInAt: updated.checkedInAt,
       message: 'Ticket checked in successfully.',
     };
@@ -299,7 +369,12 @@ export class TicketService {
     };
   }
 
-  private async handleReentry(ticket: TicketDocument, event: any, userId: string) {
+  private async handleReentry(
+    ticket: TicketDocument,
+    event: any,
+    userId: string,
+    scanTime = new Date(),
+  ) {
     const { enabled, max, cooldown } = this.reentryConfig(event);
     if (!enabled) return this.alreadyCheckedInResponse(ticket);
 
@@ -312,7 +387,7 @@ export class TicketService {
       );
     }
 
-    const now = new Date();
+    const now = scanTime;
     const nextAt = lastEntry
       ? new Date(new Date(lastEntry).getTime() + cooldown * 60_000)
       : now;
@@ -408,6 +483,180 @@ export class TicketService {
   // Organizer reads
   // ---------------------------------------------------------------------------
 
+  async getOfflineManifest(eventId: string, tenantId: string) {
+    const event = await this.eventModel.findOne({ _id: eventId, tenantId }).exec();
+    if (!event) throw new NotFoundException('Event not found');
+
+    const tickets = await this.ticketModel
+      .find({ eventId, tenantId })
+      .populate('tierId', 'name')
+      .populate('orderId', 'orderNumber')
+      .sort({ createdAt: 1 })
+      .exec();
+
+    for (const ticket of tickets) {
+      if (!ticket.qrSeed) {
+        ticket.qrSeed = generateQrSeed();
+        await ticket.save();
+      }
+    }
+
+    return {
+      event: {
+        id: event._id.toString(),
+        title: event.title,
+        status: event.status,
+        startDate: event.startDate,
+        endDate: event.endDate,
+        checkInStart: event.checkInStart,
+        checkInEnd: event.checkInEnd,
+        requireIdAtGate: !!(event as any).requireIdAtGate,
+        identityLabel: (event as any).identityLabel || 'Government-issued photo ID',
+        reentryEnabled: !!(event as any).reentryEnabled,
+        reentryCooldownMinutes: (event as any).reentryCooldownMinutes ?? 10,
+        reentryMax: (event as any).reentryMax ?? 1,
+      },
+      generatedAt: new Date(),
+      tickets: tickets.map((t) => ({
+        id: t._id.toString(),
+        ticketNumber: t.ticketNumber,
+        attendeeName: t.attendeeName || null,
+        attendeeEmail: t.attendeeEmail || null,
+        tierName: (t.tierId as any)?.name || 'Standard',
+        departmentCode: t.departmentCode || null,
+        orderNumber: (t.orderId as any)?.orderNumber || null,
+        status: t.status,
+        checkedInAt: t.checkedInAt || null,
+        lastEntryAt: t.lastEntryAt || null,
+        reentryCount: t.reentryCount || 0,
+        qrCodeHash: t.qrCodeHash,
+        qrSeed: t.qrSeed,
+        isGroupTicket: !!t.isGroupTicket,
+        groupSize: t.groupSize || 1,
+        seatIndex: t.seatIndex || 1,
+        claimedAt: t.claimedAt || null,
+      })),
+    };
+  }
+
+  async syncOfflineScans(
+    eventId: string,
+    scans: Array<{
+      idempotencyKey?: string;
+      ticketId: string;
+      scannedAt: string;
+      identityConfirmed?: boolean;
+    }>,
+    ctx: ScannerContext,
+  ) {
+    if (!ctx.tenantId) throw new ForbiddenException('A gate scanner must belong to an organization');
+    const event = await this.eventModel.findOne({ _id: eventId, tenantId: ctx.tenantId }).exec();
+    if (!event) throw new NotFoundException('Event not found');
+
+    const results: Array<{
+      idempotencyKey?: string;
+      ticketId: string;
+      outcome: 'admitted' | 'reentry' | 'already_synced' | 'conflict' | 'rejected';
+      ticketNumber?: string;
+      attendeeName?: string;
+      message: string;
+    }> = [];
+
+    for (const scan of scans || []) {
+      const ticket = await this.ticketModel
+        .findOne({ _id: scan.ticketId, eventId, tenantId: ctx.tenantId })
+        .exec();
+
+      if (!ticket) {
+        results.push({
+          idempotencyKey: scan.idempotencyKey,
+          ticketId: scan.ticketId,
+          outcome: 'rejected',
+          message: 'Ticket not found for this event.',
+        });
+        continue;
+      }
+      if (ticket.status === TicketStatus.CANCELLED) {
+        results.push({
+          idempotencyKey: scan.idempotencyKey,
+          ticketId: scan.ticketId,
+          ticketNumber: ticket.ticketNumber,
+          attendeeName: ticket.attendeeName,
+          outcome: 'rejected',
+          message: 'Ticket was cancelled.',
+        });
+        continue;
+      }
+
+      const parsedDate = scan.scannedAt ? new Date(scan.scannedAt) : new Date();
+      const scanTime =
+        Number.isNaN(parsedDate.getTime()) || parsedDate.getTime() > Date.now() + 60_000
+          ? new Date()
+          : parsedDate;
+
+      if (ticket.status === TicketStatus.ISSUED) {
+        const res = await this.admitIssuedTicket(ticket, ctx.userId, scanTime);
+        results.push({
+          idempotencyKey: scan.idempotencyKey,
+          ticketId: scan.ticketId,
+          ticketNumber: ticket.ticketNumber,
+          attendeeName: ticket.attendeeName,
+          outcome: res.valid ? 'admitted' : 'conflict',
+          message: res.message,
+        });
+        continue;
+      }
+
+      // Already checked in: distinguish same-scan idempotent replay vs conflict/re-entry.
+      if (
+        ticket.checkedInAt &&
+        Math.abs(new Date(ticket.checkedInAt).getTime() - scanTime.getTime()) < 5_000
+      ) {
+        results.push({
+          idempotencyKey: scan.idempotencyKey,
+          ticketId: scan.ticketId,
+          ticketNumber: ticket.ticketNumber,
+          attendeeName: ticket.attendeeName,
+          outcome: 'already_synced',
+          message: 'Already synced.',
+        });
+        continue;
+      }
+
+      if ((event as any).reentryEnabled) {
+        const reentryRes = await this.handleReentry(ticket, event, ctx.userId, scanTime);
+        results.push({
+          idempotencyKey: scan.idempotencyKey,
+          ticketId: scan.ticketId,
+          ticketNumber: ticket.ticketNumber,
+          attendeeName: ticket.attendeeName,
+          outcome: reentryRes.valid ? 'reentry' : 'conflict',
+          message: reentryRes.message,
+        });
+        continue;
+      }
+
+      results.push({
+        idempotencyKey: scan.idempotencyKey,
+        ticketId: scan.ticketId,
+        ticketNumber: ticket.ticketNumber,
+        attendeeName: ticket.attendeeName,
+        outcome: 'conflict',
+        message: `Already checked in at ${
+          ticket.checkedInAt ? new Date(ticket.checkedInAt).toLocaleTimeString() : 'earlier'
+        }.`,
+      });
+    }
+
+    return {
+      synced: results.length,
+      admitted: results.filter((r) => r.outcome === 'admitted' || r.outcome === 'reentry').length,
+      conflicts: results.filter((r) => r.outcome === 'conflict').length,
+      rejected: results.filter((r) => r.outcome === 'rejected').length,
+      results,
+    };
+  }
+
   async getTicketsForEvent(eventId: string, tenantId: string) {
     const event = await this.eventModel.findOne({ _id: eventId, tenantId });
     if (!event) throw new NotFoundException('Event not found');
@@ -438,6 +687,10 @@ export class TicketService {
     if (ctx.tenantId) {
       const event = await this.eventModel.findById(ticket.eventId);
       if (event && event.tenantId.toString() === ctx.tenantId.toString()) return;
+    }
+
+    if (ctx.passToken && ticket.passToken && ticket.passToken === ctx.passToken) {
+      return;
     }
 
     if (ctx.walletToken) {
@@ -543,8 +796,11 @@ export class TicketService {
       .digest('hex');
 
     ticket.qrCodeHash = newQrCodeHash;
+    ticket.qrSeed = generateQrSeed();
+    ticket.passToken = generatePassToken();
     ticket.attendeeName = newAttendeeName.trim();
     ticket.attendeeEmail = newAttendeeEmail.toLowerCase().trim();
+    ticket.claimedAt = new Date();
     ticket.transferCount = (ticket.transferCount || 0) + 1;
     ticket.lastTransferredAt = new Date();
     ticket.emailSent = false;
@@ -558,8 +814,12 @@ export class TicketService {
 
     const order = await this.orderModel.findById(ticket.orderId);
     const tenant = order ? await this.tenantModel.findById(order.tenantId) : null;
+    const isBuyer =
+      order && order.customerEmail.toLowerCase() === ticket.attendeeEmail.toLowerCase();
     const walletUrl = order
-      ? publicFrontendUrl(`/my-tickets?token=${order.walletToken}`)
+      ? isBuyer
+        ? publicFrontendUrl(`/my-tickets?token=${order.walletToken}`)
+        : publicFrontendUrl(`/my-tickets?pass=${ticket.passToken}`)
       : '';
 
     await this.sendTicketEmail(ticket, event, tenant, walletUrl);
@@ -576,31 +836,59 @@ export class TicketService {
   }
 
   async claimGroupTicket(
-    ticketId: string,
+    ticketIdOrToken: string,
     ctx: AccessContext,
     attendeeName: string,
     attendeeEmail: string,
   ) {
-    const ticket = await this.ticketModel.findById(ticketId);
+    const ticket = ctx.passToken
+      ? await this.ticketModel.findOne({ passToken: ctx.passToken })
+      : await this.ticketModel.findById(ticketIdOrToken);
     if (!ticket) throw new NotFoundException('Ticket not found');
     await this.assertTicketAccess(ticket, ctx);
 
-    if (!ticket.isGroupTicket && !ticket.claimedAt) {
-      // Non-group tickets can still be personalised by their owner once.
+    if (ticket.status !== TicketStatus.ISSUED) {
+      throw new BadRequestException('Only unused tickets can be claimed');
     }
     if (ticket.claimedAt) {
-      throw new BadRequestException('This ticket has already been claimed');
+      throw new BadRequestException('This pass has already been claimed. Use Transfer to reassign it.');
     }
-    if (!attendeeName?.trim() || !attendeeEmail?.includes('@')) {
+    const cleanName = String(attendeeName || '').trim();
+    const cleanEmail = String(attendeeEmail || '').toLowerCase().trim();
+    if (cleanName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
       throw new BadRequestException('A valid attendee name and email are required');
     }
 
-    ticket.attendeeName = attendeeName.trim();
-    ticket.attendeeEmail = attendeeEmail.toLowerCase().trim();
+    ticket.attendeeName = cleanName;
+    ticket.attendeeEmail = cleanEmail;
+    ticket.originalAttendeeEmail = ticket.originalAttendeeEmail || cleanEmail;
     ticket.claimedById = ctx.userId;
     ticket.claimedAt = new Date();
+    ticket.qrSeed = generateQrSeed();
+    if (!ticket.passToken) ticket.passToken = generatePassToken();
+    ticket.emailSent = false;
     await ticket.save();
-    return ticket;
+
+    const event = await this.eventModel.findById(ticket.eventId);
+    const order = await this.orderModel.findById(ticket.orderId);
+    const tenant = order ? await this.tenantModel.findById(order.tenantId) : null;
+    if (event) {
+      const isBuyer = order && order.customerEmail.toLowerCase() === cleanEmail;
+      const targetUrl = isBuyer && order?.walletToken
+        ? publicFrontendUrl(`/my-tickets?token=${order.walletToken}`)
+        : publicFrontendUrl(`/my-tickets?pass=${ticket.passToken}`);
+      await this.sendTicketEmail(ticket, event, tenant, targetUrl);
+    }
+
+    return {
+      success: true,
+      id: ticket._id.toString(),
+      ticketNumber: ticket.ticketNumber,
+      attendeeName: ticket.attendeeName,
+      attendeeEmail: ticket.attendeeEmail,
+      claimedAt: ticket.claimedAt,
+      passToken: ticket.passToken,
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -1068,6 +1356,8 @@ export class TicketService {
       .createHash('sha256')
       .update(`${ticket.orderId}-${ticket.ticketNumber}-${Date.now()}-${Math.random()}-RESALE`)
       .digest('hex');
+    ticket.qrSeed = generateQrSeed();
+    ticket.passToken = generatePassToken();
     ticket.transferCount = (ticket.transferCount || 0) + 1;
     ticket.lastTransferredAt = new Date();
     ticket.resaleListingId = undefined;

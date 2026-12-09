@@ -33,9 +33,17 @@ describe('OrderService pricing helpers', () => {
     expect(service.ticketUnitsPerQuantity({ name: 'Couple', isCoupleTicket: true })).toBe(2);
   });
 
-  it('reads the guest count from a table tier name', () => {
+  it('reads the guest count from a group or table tier name', () => {
     expect(service.ticketUnitsPerQuantity({ name: 'VVIP (Table of 10)' })).toBe(10);
     expect(service.ticketUnitsPerQuantity({ name: 'Table for 6' })).toBe(6);
+    expect(service.ticketUnitsPerQuantity({ name: 'Group of 5' })).toBe(5);
+    expect(service.ticketUnitsPerQuantity({ name: 'Squad Pack of 4' })).toBe(4);
+  });
+
+  it('prefers explicit passesPerUnit over name inference', () => {
+    expect(service.ticketUnitsPerQuantity({ name: 'Custom Tier', passesPerUnit: 5 })).toBe(5);
+    expect(service.ticketUnitsPerQuantity({ name: 'Group of 5', passesPerUnit: 1 })).toBe(1);
+    expect(service.ticketUnitsPerQuantity({ name: 'VIP', isCoupleTicket: true, passesPerUnit: 3 })).toBe(3);
   });
 
   it('calculates a flat per-unit markup', () => {

@@ -50,6 +50,40 @@ export class TicketController {
     );
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.STAFF, UserRole.SUPER_ADMIN)
+  @Get('event/:eventId/offline-manifest')
+  async getOfflineManifest(@Request() req, @Param('eventId') eventId: string) {
+    if (!req.user.tenantId) throw new BadRequestException('User must belong to an organization');
+    return this.ticketService.getOfflineManifest(eventId, req.user.tenantId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.STAFF, UserRole.SUPER_ADMIN)
+  @Post('sync-offline-scans')
+  async syncOfflineScans(
+    @Request() req,
+    @Body()
+    body: {
+      eventId: string;
+      scans: Array<{
+        idempotencyKey?: string;
+        ticketId: string;
+        scannedAt: string;
+        identityConfirmed?: boolean;
+      }>;
+    },
+  ) {
+    if (!req.user.tenantId) throw new BadRequestException('User must belong to an organization');
+    if (!body?.eventId) throw new BadRequestException('eventId is required');
+    return this.ticketService.syncOfflineScans(body.eventId, body.scans || [], {
+      userId: req.user.userId,
+      role: req.user.role,
+      tenantId: req.user.tenantId,
+      eventId: body.eventId,
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Organizer views
   // ---------------------------------------------------------------------------
@@ -78,10 +112,16 @@ export class TicketController {
   async downloadTicketPdf(
     @Param('id') id: string,
     @Query('token') token: string,
+    @Query('pass') passToken: string,
     @Res() res: Response,
   ) {
-    if (!token) throw new BadRequestException('A private wallet token is required');
-    const buffer = await this.ticketService.downloadTicketPdf(id, { walletToken: token });
+    if (!token && !passToken) {
+      throw new BadRequestException('A private wallet token is required');
+    }
+    const buffer = await this.ticketService.downloadTicketPdf(id, {
+      walletToken: token,
+      passToken,
+    });
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="ticket-${id}.pdf"`,
@@ -117,22 +157,42 @@ export class TicketController {
   }
 
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('claim-pass/:passToken')
+  async claimPassByToken(
+    @Param('passToken') passToken: string,
+    @Body()
+    body: {
+      attendeeName: string;
+      attendeeEmail: string;
+    },
+  ) {
+    if (!passToken) throw new BadRequestException('Pass claim token is required');
+    return this.ticketService.claimGroupTicket(
+      passToken,
+      { passToken },
+      body.attendeeName,
+      body.attendeeEmail,
+    );
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post(':id/claim')
   async claimGroupTicket(
     @Param('id') ticketId: string,
     @Body()
     body: {
       walletToken?: string;
+      passToken?: string;
       attendeeName: string;
       attendeeEmail: string;
     },
   ) {
-    if (!body?.walletToken) {
+    if (!body?.walletToken && !body?.passToken) {
       throw new BadRequestException('Your private wallet token is required to claim a ticket');
     }
     return this.ticketService.claimGroupTicket(
       ticketId,
-      { walletToken: body.walletToken },
+      { walletToken: body.walletToken, passToken: body.passToken },
       body.attendeeName,
       body.attendeeEmail,
     );

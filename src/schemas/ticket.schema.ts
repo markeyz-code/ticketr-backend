@@ -41,8 +41,22 @@ export class Ticket {
   @Prop({ required: true, unique: true, index: true })
   qrCodeHash: string; // HMAC token encoded inside QR code image
 
+  /** Per-ticket secret used to generate & offline-verify tq2 rotating QR codes. */
+  @Prop()
+  qrSeed?: string;
+
+  /** Private bearer token for viewing/claiming just this single pass (without exposing full-order walletToken). */
+  @Prop({ index: true, unique: true, sparse: true })
+  passToken?: string;
+
   @Prop({ default: false })
   isGroupTicket: boolean;
+
+  @Prop({ default: 1, min: 1 })
+  groupSize?: number;
+
+  @Prop({ default: 1, min: 1 })
+  seatIndex?: number;
 
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User' })
   claimedById?: string;
