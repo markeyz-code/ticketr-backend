@@ -213,8 +213,10 @@ export class AuthService {
       } catch { /* ignore malformed origin */ }
     }
 
+    // Every console account — organizer, super admin and gate staff — sets its
+    // password inside the console route. The public host forwards /admin/*.
     let path = '/reset-password';
-    if (user.role === UserRole.ORGANIZER || user.role === UserRole.SUPER_ADMIN) {
+    if ([UserRole.ORGANIZER, UserRole.SUPER_ADMIN, UserRole.STAFF].includes(user.role)) {
       path = '/admin/reset-password';
     }
 
@@ -309,25 +311,46 @@ export class AuthService {
     if (existing) {
       throw new BadRequestException('An account with this email already exists');
     }
-    // Invitees receive a one-time password-reset style link to set their password.
-    const token = crypto.randomBytes(32).toString('hex');
     const user = await this.userModel.create({
       name: dto.name.trim(),
       email,
       passwordHash: await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 12),
       role: dto.role,
       tenantId,
-      resetPasswordToken: token,
-      resetPasswordExpires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     });
+    await this.sendTeamInvite(user);
+    return { id: user._id.toString(), name: user.name, email: user.email, role: user.role };
+  }
 
+  private async sendTeamInvite(user: UserDocument) {
+    const token = crypto.randomBytes(32).toString('hex');
+    user.resetPasswordToken = token;
+    user.resetPasswordExpires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await user.save();
     const baseUrl = publicAdminUrl();
     await this.resendService.sendPasswordResetEmail(
-      email,
-      `${baseUrl.replace(/\/+$/, '')}/reset-password?token=${token}`,
+      user.email,
+      `${baseUrl.replace(/\/+$/, '')}/admin/reset-password?token=${token}`,
       user.name,
+      {
+        heading: "You're invited to Ticketr",
+        subtitle: 'Team access',
+        intro: `You have been invited to join a Ticketr team as ${user.role === UserRole.STAFF ? 'gate staff' : 'an organizer'}. Set a password to activate your account.`,
+        cta: 'Set your password',
+        expiry: 'This invitation link will expire in 7 days.',
+        subject: 'Set your Ticketr password',
+      },
     );
-    return { id: user._id.toString(), name: user.name, email: user.email, role: user.role };
+  }
+
+  async resendTeamInvite(tenantId: string, userId: string) {
+    const user = await this.userModel.findOne({ _id: userId, tenantId });
+    if (!user) throw new BadRequestException('Team member not found');
+    if (![UserRole.ORGANIZER, UserRole.STAFF].includes(user.role)) {
+      throw new BadRequestException('This account cannot receive a team invite');
+    }
+    await this.sendTeamInvite(user);
+    return { success: true, message: 'Invitation resent' };
   }
 
   async changePassword(userId: string, currentPassword: string, newPassword: string) {
@@ -354,12 +377,16 @@ export class AuthService {
   }
 
   async getTenantUsers(tenantId: string) {
-    const users = await this.userModel.find({ tenantId }).select('_id name email role').exec();
+    const users = await this.userModel
+      .find({ tenantId })
+      .select('_id name email role resetPasswordToken')
+      .exec();
     return users.map(u => ({
       id: u._id.toString(),
       name: u.name,
       email: u.email,
       role: u.role,
+      invitePending: !!u.resetPasswordToken,
     }));
   }
 

@@ -90,6 +90,15 @@ export class AuthController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ORGANIZER)
+  @Post('invite/resend')
+  async resendInvite(@Request() req, @Body('userId') userId: string) {
+    if (!req.user.tenantId) throw new BadRequestException('User is not associated with an organization');
+    if (!userId) throw new BadRequestException('Team member is required');
+    return this.authService.resendTeamInvite(req.user.tenantId, userId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORGANIZER, UserRole.SUPER_ADMIN)
   @Get('tenant-users')
   async getTenantUsers(@Request() req) {

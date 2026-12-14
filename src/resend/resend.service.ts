@@ -549,7 +549,19 @@ export class ResendService {
     }
   }
 
-  async sendPasswordResetEmail(toEmail: string, resetLink: string, customerName: string) {
+  async sendPasswordResetEmail(
+    toEmail: string,
+    resetLink: string,
+    customerName: string,
+    options: {
+      heading?: string;
+      subtitle?: string;
+      intro?: string;
+      cta?: string;
+      expiry?: string;
+      subject?: string;
+    } = {},
+  ) {
     try {
       const htmlContent = `
         <!DOCTYPE html>
@@ -574,15 +586,15 @@ export class ResendService {
           <div class="card">
             <div class="header">
               <img src="https://res.cloudinary.com/v6cmhap8/image/upload/v1789751565/logo.png" alt="Ticketr Logo" />
-              <h1>Reset Password</h1>
-              <p>Secure Account Recovery</p>
+              <h1>${options.heading || 'Reset Password'}</h1>
+              <p>${options.subtitle || 'Secure Account Recovery'}</p>
             </div>
             <div class="body">
               <div class="greeting">
-                Hi <strong>${customerName}</strong>,<br/><br/>We received a request to reset the password for your Ticketr account.
+                Hi <strong>${customerName}</strong>,<br/><br/>${options.intro || 'We received a request to reset the password for your Ticketr account.'}
               </div>
-              <a href="${resetLink}" class="cta-button">Set New Password</a>
-              <p style="font-size: 13px; color: #64748b; margin-top: 20px;">This link will expire in 1 hour.<br/>If you didn't request this, you can safely ignore this email.</p>
+              <a href="${resetLink}" class="cta-button">${options.cta || 'Set New Password'}</a>
+              <p style="font-size: 13px; color: #64748b; margin-top: 20px;">${options.expiry || 'This link will expire in 1 hour.'}<br/>If you didn't request this, you can safely ignore this email.</p>
             </div>
             <div class="footer">
               Powered by <strong>Ticketr Admin</strong> | <a href="https://www.ticketr.org">www.ticketr.org</a>
@@ -600,7 +612,7 @@ export class ResendService {
       const { error } = await this.resend.emails.send({
         from: this.fromEmail,
         to: toEmail,
-        subject: `Reset your Ticketr Password`,
+        subject: options.subject || `Reset your Ticketr Password`,
         html: htmlContent,
       });
       if (error) throw new Error(error.message);
