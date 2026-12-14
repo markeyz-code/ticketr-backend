@@ -1,8 +1,21 @@
-const LOCAL_URL = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/|$)/i;
+function isLocalUrl(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.endsWith('.local')
+    );
+  } catch {
+    return true;
+  }
+}
 
 function base(value: string | undefined, fallback: string): string {
   let candidate = String(value || '').trim().replace(/\/+$/, '');
-  if (!candidate || LOCAL_URL.test(candidate)) candidate = fallback;
+  if (!candidate || isLocalUrl(candidate)) candidate = fallback;
   if (candidate === 'https://ticketr.org' || candidate === 'http://ticketr.org') {
     candidate = 'https://www.ticketr.org';
   }

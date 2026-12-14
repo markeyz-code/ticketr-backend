@@ -16,8 +16,21 @@ async function bootstrap() {
   // env value. This is intentionally unconditional: a production build can
   // run with NODE_ENV unset, and a localhost link in a ticket email is always
   // wrong for the recipient.
-  const isLocal = (value?: string) =>
-    !value || /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)([:/]|$)/i.test(value);
+  const isLocal = (value?: string) => {
+    if (!value) return true;
+    try {
+      const host = new URL(value).hostname.toLowerCase();
+      return (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host.endsWith('.local')
+      );
+    } catch {
+      return true;
+    }
+  };
   if (isLocal(process.env.FRONTEND_URL)) {
     process.env.FRONTEND_URL = 'https://www.ticketr.org';
   }
