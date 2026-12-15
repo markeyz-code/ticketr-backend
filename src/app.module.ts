@@ -33,6 +33,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { EmailLogModule } from './email-log/email-log.module';
 import { PayoutModule } from './payout/payout.module';
 import { VotingModule } from './voting/voting.module';
+import { RealtimeModule } from './realtime/realtime.module';
 
 @Module({
   imports: [
@@ -137,6 +138,7 @@ import { VotingModule } from './voting/voting.module';
     EmailLogModule,
     PayoutModule,
     VotingModule,
+    RealtimeModule,
   ],
   controllers: [AppController],
   providers: [

@@ -30,6 +30,7 @@ import {
   verifySeededDynamicQrToken,
 } from './dynamic-qr.util';
 import { publicAdminUrl, publicFrontendUrl } from '../common/public-url';
+import { RealtimeService } from '../realtime/realtime.service';
 
 interface ScannerContext {
   userId: string;
@@ -37,6 +38,7 @@ interface ScannerContext {
   tenantId?: string;
   eventId?: string;
   identityConfirmed?: boolean;
+  manualOverride?: boolean;
 }
 
 interface AccessContext {
@@ -61,6 +63,7 @@ export class TicketService {
     private ticketGeneratorService: TicketGeneratorService,
     private resendService: ResendService,
     private paystackService: PaystackService,
+    private realtimeService: RealtimeService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -181,12 +184,15 @@ export class TicketService {
     }
 
     if (!dynamicTicketId) {
-      return {
-        valid: false,
-        alreadyCheckedIn: false,
-        message:
-          'Static QR codes are disabled. Open the ticket wallet and present the live rotating code.',
-      };
+      const organizerManual = ctx.role === 'ORGANIZER' && ctx.manualOverride === true;
+      if (!organizerManual) {
+        return {
+          valid: false,
+          alreadyCheckedIn: false,
+          message:
+            'Static QR codes are disabled. Open the ticket wallet and present the live rotating code.',
+        };
+      }
     }
 
     if (ticket.status === TicketStatus.CANCELLED) {
@@ -215,6 +221,7 @@ export class TicketService {
     if (ticket.status === TicketStatus.CHECKED_IN) {
       if (!commit) return { ...this.reentryPreview(ticket, ticketEvent), ...groupMeta };
       const reentryResult = await this.handleReentry(ticket, ticketEvent, ctx.userId);
+      if (reentryResult.valid) this.emitCheckIn(ticket, ticketEvent, reentryResult, true);
       return { ...reentryResult, ...groupMeta };
     }
 
@@ -235,12 +242,37 @@ export class TicketService {
     if (!admitted.valid) {
       return { ...admitted, ...groupMeta };
     }
+    this.emitCheckIn(ticket, ticketEvent, admitted, false);
     return {
       ...admitted,
       tierName: (ticket.tierId as any)?.name || 'Standard',
       eventName: (ticket.eventId as any)?.title || 'Event',
       ...groupMeta,
     };
+  }
+
+  private emitCheckIn(
+    ticket: TicketDocument,
+    event: any,
+    result: any,
+    reentry: boolean,
+  ) {
+    try {
+      const tenantId = ticket.tenantId?.toString() || event?.tenantId?.toString();
+      const eventId = event?._id?.toString() || ticket.eventId?.toString();
+      this.realtimeService.ticketCheckedIn({
+        tenantId,
+        eventId,
+        ticketId: ticket._id.toString(),
+        ticketNumber: result.ticketNumber || ticket.ticketNumber,
+        attendeeName: result.attendeeName || ticket.attendeeName,
+        checkedInAt: result.checkedInAt || ticket.checkedInAt,
+        reentry,
+        reentryCount: result.reentryCount ?? ticket.reentryCount ?? 0,
+      });
+    } catch {
+      // Realtime must never break admission.
+    }
   }
 
   private async buildGroupMeta(ticket: TicketDocument) {

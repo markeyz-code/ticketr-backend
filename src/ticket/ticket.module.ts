@@ -11,6 +11,7 @@ import { TicketTier, TicketTierSchema } from '../schemas/ticket-tier.schema';
 import { Order, OrderSchema } from '../schemas/order.schema';
 import { Tenant, TenantSchema } from '../schemas/tenant.schema';
 import { ResaleListing, ResaleListingSchema } from '../schemas/resale-listing.schema';
+import { RealtimeModule } from '../realtime/realtime.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { ResaleListing, ResaleListingSchema } from '../schemas/resale-listing.sc
     ]),
     TicketGeneratorModule,
     ResendModule,
+    RealtimeModule,
     PaystackModule,
   ],
   controllers: [TicketController],
