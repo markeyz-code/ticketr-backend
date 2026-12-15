@@ -205,6 +205,99 @@ export class PayoutService {
     return placeholder;
   }
 
+  private findExactOrderSubset(orders: any[], targetKobo: number): any[] | null {
+    if (targetKobo <= 0) return null;
+    const states = new Map<number, number[]>();
+    states.set(0, []);
+    for (let index = 0; index < orders.length; index++) {
+      const order = orders[index];
+      const value = Math.round(this.orderNet(order) * 100);
+      if (value <= 0) continue;
+      const snapshot = Array.from(states.entries());
+      for (const [sum, indexes] of snapshot) {
+        const next = sum + value;
+        if (next > targetKobo || states.has(next)) continue;
+        states.set(next, [...indexes, index]);
+        if (next === targetKobo) {
+          return states.get(next)!.map((i) => orders[i]);
+        }
+      }
+      if (states.size > 250000) break;
+    }
+    return null;
+  }
+
+  async createManualPayout(
+    actorUserId: string,
+    tenantId: string,
+    dto: { amount: number; reference: string; note?: string; method?: string },
+  ) {
+    if (!Types.ObjectId.isValid(tenantId)) throw new NotFoundException('Organization not found');
+    const amount = Math.round(Number(dto.amount) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BadRequestException('Enter a valid payout amount');
+    }
+    const reference = String(dto.reference || '').trim();
+    if (!reference) throw new BadRequestException('A bank transfer reference is required');
+    const tenant = await this.tenantModel.findById(tenantId);
+    if (!tenant) throw new NotFoundException('Organization not found');
+
+    const available = await this.availableOrders(tenantId);
+    const availableTotal = available.reduce((sum, order) => sum + this.orderNet(order), 0);
+    if (amount > availableTotal + 0.005) {
+      throw new BadRequestException(
+        `This organizer only has ${availableTotal.toLocaleString('en-NG', { style: 'currency', currency: 'NGN' })} available for a manual payout`,
+      );
+    }
+
+    const selected = this.findExactOrderSubset(available, Math.round(amount * 100));
+    if (!selected) {
+      throw new BadRequestException(
+        'This amount cannot be matched exactly to the available paid orders. Use the organizer payout request or choose an amount equal to whole order net amounts.',
+      );
+    }
+
+    const payout = await this.payoutModel.create({
+      tenantId,
+      amount,
+      currency: 'NGN',
+      status: PayoutStatus.PAID,
+      orderCount: selected.length,
+      orderIds: selected.map((order) => order._id.toString()),
+      requestedBy: actorUserId,
+      processedBy: actorUserId,
+      reference,
+      note: String(dto.note || '').trim() || 'Manual settlement recorded by Ticketr',
+      paidAt: new Date(),
+      periodStart: new Date(Math.min(...selected.map((order) => new Date(order.createdAt).getTime()))),
+      periodEnd: new Date(),
+      manual: true,
+    });
+
+    const claimed: string[] = [];
+    for (const order of selected) {
+      const updated = await this.orderModel.findOneAndUpdate(
+        {
+          _id: order._id,
+          payoutId: { $exists: false },
+          status: OrderStatus.PAID,
+        },
+        { $set: { payoutId: payout._id.toString(), paidOutAt: new Date() } },
+        { new: true },
+      );
+      if (!updated) {
+        await this.orderModel.updateMany(
+          { _id: { $in: claimed } },
+          { $unset: { payoutId: '', paidOutAt: '' } },
+        );
+        await this.payoutModel.deleteOne({ _id: payout._id });
+        throw new BadRequestException('One of these orders was claimed by another payout. Please retry.');
+      }
+      claimed.push(order._id.toString());
+    }
+    return payout;
+  }
+
   async getOne(id: string, tenantId?: string) {
     const filter: any = { _id: id };
     if (tenantId) filter.tenantId = tenantId;

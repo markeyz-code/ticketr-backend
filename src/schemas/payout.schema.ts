@@ -54,6 +54,9 @@ export class Payout {
 
   @Prop()
   failureReason?: string;
+
+  @Prop({ default: false })
+  manual: boolean;
 }
 
 export const PayoutSchema = SchemaFactory.createForClass(Payout);

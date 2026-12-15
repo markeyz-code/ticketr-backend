@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Request, BadRequestException } from '@nestjs/common';
 import { PayoutService } from './payout.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -69,6 +69,35 @@ export class PayoutController {
   @Get('platform/summary')
   async platformSummary() {
     return this.payoutService.getPlatformSummary();
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SUPER_ADMIN)
+  @Post('manual')
+  async manualPayout(
+    @Request() req,
+    @Body('tenantId') tenantId: string,
+    @Body('amount') amount: number,
+    @Body('reference') reference: string,
+    @Body('note') note?: string,
+    @Body('method') method?: string,
+  ) {
+    if (!tenantId) throw new BadRequestException('Organization is required');
+    const result = await this.payoutService.createManualPayout(req.user.userId, tenantId, {
+      amount,
+      reference,
+      note,
+      method,
+    });
+    await this.auditService.logAction({
+      action: 'PAYOUT_MANUAL_RECORDED',
+      entity: 'Payout',
+      entityId: result._id.toString(),
+      userId: req.user.userId,
+      tenantId,
+      details: { amount: result.amount, reference, note, orders: result.orderCount },
+    });
+    return result;
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
