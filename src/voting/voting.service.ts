@@ -187,6 +187,10 @@ export class VotingService {
             slug: contestant.slug,
             imageUrl: contestant.imageUrl,
             bio: contestant.bio,
+            tagline: contestant.tagline || '',
+            department: contestant.department || '',
+            level: contestant.level || '',
+            socialHandle: contestant.socialHandle || '',
             voteCount: resultsVisible ? tally.map.get(contestant._id.toString()) || 0 : null,
             categoryId: contestant.categoryId.toString(),
             categoryTitle: catMap.get(contestant.categoryId.toString())?.title || '',
@@ -591,6 +595,10 @@ export class VotingService {
       slug,
       imageUrl: String(body.imageUrl || '').trim(),
       bio: String(body.bio || '').trim().slice(0, 800),
+      tagline: String(body.tagline || '').trim().slice(0, 120),
+      department: String(body.department || '').trim().slice(0, 100),
+      level: String(body.level || '').trim().slice(0, 80),
+      socialHandle: String(body.socialHandle || '').trim().slice(0, 80),
       status: ContestantStatus.ACTIVE,
     });
     return { success: true, id: contestant._id.toString() };
@@ -609,6 +617,10 @@ export class VotingService {
     }
     if (body.imageUrl !== undefined) contestant.imageUrl = String(body.imageUrl || '').trim();
     if (body.bio !== undefined) contestant.bio = String(body.bio || '').trim().slice(0, 800);
+    if (body.tagline !== undefined) contestant.tagline = String(body.tagline || '').trim().slice(0, 120);
+    if (body.department !== undefined) contestant.department = String(body.department || '').trim().slice(0, 100);
+    if (body.level !== undefined) contestant.level = String(body.level || '').trim().slice(0, 80);
+    if (body.socialHandle !== undefined) contestant.socialHandle = String(body.socialHandle || '').trim().slice(0, 80);
     if (body.status !== undefined) {
       if (!Object.values(ContestantStatus).includes(body.status)) {
         throw new BadRequestException('Invalid contestant status');

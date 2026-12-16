@@ -31,6 +31,18 @@ export class Contestant {
   @Prop({ default: '' })
   bio: string;
 
+  @Prop({ default: '' })
+  tagline: string;
+
+  @Prop({ default: '' })
+  department: string;
+
+  @Prop({ default: '' })
+  level: string;
+
+  @Prop({ default: '' })
+  socialHandle: string;
+
   @Prop({ type: String, enum: ContestantStatus, default: ContestantStatus.ACTIVE })
   status: ContestantStatus;
 

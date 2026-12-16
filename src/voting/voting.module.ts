@@ -10,6 +10,7 @@ import { VoteOtp, VoteOtpSchema } from '../schemas/vote-otp.schema';
 import { Event, EventSchema } from '../schemas/event.schema';
 import { Tenant, TenantSchema } from '../schemas/tenant.schema';
 import { ResendModule } from '../resend/resend.module';
+import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { ResendModule } from '../resend/resend.module';
       { name: Tenant.name, schema: TenantSchema },
     ]),
     ResendModule,
+    CloudinaryModule,
   ],
   controllers: [VotingController],
   providers: [VotingService],

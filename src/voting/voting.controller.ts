@@ -9,17 +9,24 @@ import {
   Request,
   UseGuards,
   BadRequestException,
+  UseInterceptors,
+  UploadedFile,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { VotingService } from './voting.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { UserRole } from '../schemas/user.schema';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
 
 @Controller('voting')
 export class VotingController {
-  constructor(private votingService: VotingService) {}
+  constructor(
+    private votingService: VotingService,
+    private cloudinaryService: CloudinaryService,
+  ) {}
 
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('public/event/:eventId')
@@ -87,6 +94,20 @@ export class VotingController {
   async createCampaign(@Request() req, @Body() body: any) {
     this.requireTenant(req);
     return this.votingService.createCampaign(req.user.tenantId, req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.SUPER_ADMIN)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('admin/upload-image')
+  @UseInterceptors(FileInterceptor('image'))
+  async uploadImage(@Request() req, @UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('No image uploaded');
+    if (!String(file.mimetype || '').startsWith('image/')) {
+      throw new BadRequestException('Upload a PNG, JPG or WEBP image');
+    }
+    const url = await this.cloudinaryService.uploadImage(file, `voting/${req.user.tenantId}`);
+    return { success: true, url };
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
