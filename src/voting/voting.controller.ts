@@ -112,6 +112,14 @@ export class VotingController {
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORGANIZER, UserRole.SUPER_ADMIN)
+  @Delete('admin/campaigns/:id')
+  async deleteCampaign(@Request() req, @Param('id') id: string) {
+    this.requireTenant(req);
+    return this.votingService.deleteCampaign(req.user.tenantId, id);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ORGANIZER, UserRole.SUPER_ADMIN)
   @Get('admin/campaigns/:id')
   async getAdmin(@Request() req, @Param('id') id: string): Promise<any> {
     this.requireTenant(req);

@@ -202,6 +202,26 @@ export class VotingService {
     };
   }
 
+  async deleteCampaign(tenantId: string, campaignId: string) {
+    const campaign = await this.campaignForTenant(tenantId, campaignId);
+    const tally = await this.tally(campaign._id.toString());
+    const [categories, contestants] = await Promise.all([
+      this.categoryModel.countDocuments({ campaignId: campaign._id }),
+      this.contestantModel.countDocuments({ campaignId: campaign._id }),
+    ]);
+    await Promise.all([
+      this.ledgerModel.deleteMany({ campaignId: campaign._id }),
+      this.otpModel.deleteMany({ campaignId: campaign._id }),
+      this.contestantModel.deleteMany({ campaignId: campaign._id }),
+      this.categoryModel.deleteMany({ campaignId: campaign._id }),
+    ]);
+    await campaign.deleteOne();
+    return {
+      success: true,
+      deleted: { campaign: campaign.title, categories, contestants, votes: tally.total },
+    };
+  }
+
   async getCampaignForEvent(eventId: string): Promise<any> {
     if (!Types.ObjectId.isValid(eventId)) return null;
     const campaign = await this.campaignModel.findOne({
