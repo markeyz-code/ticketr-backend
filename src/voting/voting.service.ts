@@ -515,20 +515,24 @@ export class VotingService {
     return { success: true, status: campaign.status };
   }
 
-  async setAllowlist(tenantId: string, campaignId: string, emails: string[]) {
+  async setAllowlist(tenantId: string, campaignId: string, emails: string[], mode?: string) {
     const campaign = await this.campaignForTenant(tenantId, campaignId);
     if (!Array.isArray(emails)) throw new BadRequestException('Emails must be an array');
-    const unique = Array.from(
-      new Set(
-        emails
-          .map((email) => canonicalEmail(String(email || '')))
-          .filter((email) => email && email.includes('@'))
-          .map((email) => emailHash(email)),
-      ),
-    ).slice(0, 5000);
-    campaign.allowlistHashes = unique;
+    const modeIsAppend = String(mode || 'replace').toLowerCase() === 'append';
+    const previousCount = campaign.allowlistHashes?.length || 0;
+    const incoming = emails
+      .map((email) => canonicalEmail(String(email || '')))
+      .filter((email) => email && email.includes('@'))
+      .map((email) => emailHash(email));
+    const combined = modeIsAppend
+      ? Array.from(new Set([...(campaign.allowlistHashes || []), ...incoming]))
+      : Array.from(new Set(incoming));
+    if (combined.length > 5000) {
+      throw new BadRequestException('The allowlist cannot exceed 5,000 emails');
+    }
+    campaign.allowlistHashes = combined;
     await campaign.save();
-    return { success: true, count: unique.length };
+    return { success: true, count: combined.length, added: Math.max(0, combined.length - previousCount), mode: modeIsAppend ? 'append' : 'replace' };
   }
 
   async addCategory(tenantId: string, campaignId: string, body: any) {

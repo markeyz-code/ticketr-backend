@@ -129,9 +129,14 @@ export class VotingController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ORGANIZER, UserRole.SUPER_ADMIN)
   @Post('admin/campaigns/:id/allowlist')
-  async setAllowlist(@Request() req, @Param('id') id: string, @Body('emails') emails: string[]) {
+  async setAllowlist(
+    @Request() req,
+    @Param('id') id: string,
+    @Body('emails') emails: string[],
+    @Body('mode') mode?: string,
+  ) {
     this.requireTenant(req);
-    return this.votingService.setAllowlist(req.user.tenantId, id, emails);
+    return this.votingService.setAllowlist(req.user.tenantId, id, emails, mode);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
