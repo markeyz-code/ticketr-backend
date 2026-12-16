@@ -456,6 +456,23 @@ export class VotingService {
     let suffix = 2;
     while (await this.campaignModel.exists({ tenantId, slug })) slug = `${base}-${suffix++}`;
 
+    const now = new Date();
+    const opensAt = body.opensAt ? new Date(body.opensAt) : now;
+    if (Number.isNaN(opensAt.getTime())) {
+      throw new BadRequestException('Invalid opening time');
+    }
+    let closesAt: Date;
+    if (body.closesAt) {
+      closesAt = new Date(body.closesAt);
+      if (Number.isNaN(closesAt.getTime())) throw new BadRequestException('Invalid closing time');
+      if (closesAt <= opensAt) throw new BadRequestException('Closing time must be after opening time');
+    } else if (event.endDate && new Date(event.endDate).getTime() > opensAt.getTime()) {
+      closesAt = new Date(event.endDate);
+    } else {
+      // Post-event or already-ended events still need a usable voting window.
+      closesAt = new Date(opensAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+    }
+
     const campaign = await this.campaignModel.create({
       tenantId,
       eventId: body.eventId,
@@ -463,8 +480,8 @@ export class VotingService {
       slug,
       description: String(body.description || '').trim(),
       coverImageUrl: String(body.coverImageUrl || '').trim(),
-      opensAt: body.opensAt ? new Date(body.opensAt) : new Date(),
-      closesAt: body.closesAt ? new Date(body.closesAt) : event.endDate,
+      opensAt,
+      closesAt,
       publicResults: body.publicResults !== false,
       createdBy,
     });
